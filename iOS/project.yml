@@ -17,12 +17,11 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    info:
-      path: SubVoiceiOS/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.subvoice.ios
         INFOPLIST_FILE: SubVoiceiOS/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
     sources:
       - path: SubVoiceiOS
       - path: ../Sources/SubVoice/Core/OCREngine.swift
@@ -45,12 +44,11 @@ targets:
     type: app-extension
     platform: iOS
     deploymentTarget: "17.0"
-    info:
-      path: SubVoiceBroadcastExtension/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.subvoice.ios.broadcast
         INFOPLIST_FILE: SubVoiceBroadcastExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
         APPLICATION_EXTENSION_API_ONLY: "YES"
     sources:
       - path: SubVoiceBroadcastExtension

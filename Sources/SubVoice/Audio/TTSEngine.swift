@@ -104,6 +104,7 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         super.init()
 #if os(iOS)
         configureAudioSessionForIOS()
+        synthesizer.usesApplicationAudioSession = false
 #endif
         synthesizer.delegate = self
         reloadVoices()
@@ -292,7 +293,7 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
     private func configureAudioSessionForIOS() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
             print("⚠️ [TTSEngine] Failed to configure iOS AVAudioSession: \(error.localizedDescription)")
@@ -979,7 +980,7 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         if let byGender = allRussianVoices.first(where: { $0.gender == fallbackGender }) {
             return byGender
         }
-        return allRussianVoices.first ?? AVSpeechSynthesisVoice(language: "ru-RU")
+        return allRussianVoices.first ?? AVSpeechSynthesisVoice(language: "ru-RU") ?? AVSpeechSynthesisVoice.speechVoices().first
     }
     
     public enum RoleType: String, CaseIterable, Identifiable, Sendable {

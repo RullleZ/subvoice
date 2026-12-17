@@ -171,7 +171,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     public func activateBackgroundAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
             statusMessage = "Ошибка аудиосессии: \(error.localizedDescription)"

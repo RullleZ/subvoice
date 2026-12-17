@@ -2,13 +2,25 @@ import Foundation
 import AVFoundation
 import Network
 import Combine
+import UIKit
 
 @MainActor
 public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     @Published public var isListeningForBroadcast = false
+    @Published public var isAppInForeground = true
+    @Published public var keepAliveEnabled = true {
+        didSet {
+            UserDefaults.standard.set(keepAliveEnabled, forKey: "ios_keepAliveEnabled")
+            if keepAliveEnabled {
+                startBackgroundKeepAlive()
+            } else {
+                stopBackgroundKeepAlive()
+            }
+        }
+    }
     @Published public var lastReceivedText = ""
     @Published public var recentLines: [String] = []
-    @Published public var statusMessage = "Готов к запуску ReplayKit"
+    @Published public var statusMessage = "Сверни SubVoice и открой игру"
     @Published public var useGemini: Bool = false {
         didSet {
             UserDefaults.standard.set(useGemini, forKey: "ios_useGemini")
@@ -40,6 +52,8 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     private var listener: NWListener?
     private let networkQueue = DispatchQueue(label: "subvoice.ios.broadcast.receiver")
     private let port: NWEndpoint.Port = 19876
+    private var keepAlivePlayer: AVAudioPlayer?
+    private var observers: [NSObjectProtocol] = []
 
     public init() {
         self.useGemini = UserDefaults.standard.bool(forKey: "ios_useGemini")
@@ -47,6 +61,9 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         self.selectedVoiceID = UserDefaults.standard.string(forKey: "ios_selectedVoiceID") ?? ""
         let savedRate = UserDefaults.standard.float(forKey: "ios_speechRate")
         self.speechRate = savedRate > 0 ? savedRate : 1.05
+        if UserDefaults.standard.object(forKey: "ios_keepAliveEnabled") != nil {
+            self.keepAliveEnabled = UserDefaults.standard.bool(forKey: "ios_keepAliveEnabled")
+        }
 
         ttsEngine.delegate = self
         ttsEngine.allowCloudFallbackToLocal = true
@@ -55,7 +72,61 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
         reloadVoices()
         syncTTSSettings()
+        setupLifecycleObservers()
         startLocalReceiver()
+        if keepAliveEnabled {
+            startBackgroundKeepAlive()
+        }
+    }
+
+    deinit {
+        for obs in observers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    private func setupLifecycleObservers() {
+        let becomeActive = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.isAppInForeground = true
+                self?.statusMessage = "Сверни SubVoice и открой игру (свой экран игнорируется)"
+            }
+        }
+        let resignActive = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.isAppInForeground = false
+                self?.activateBackgroundAudioSession()
+                if self?.keepAliveEnabled == true {
+                    self?.startBackgroundKeepAlive()
+                }
+            }
+        }
+        let interruption = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+            if type == .ended {
+                Task { @MainActor in
+                    self?.activateBackgroundAudioSession()
+                    if self?.keepAliveEnabled == true {
+                        self?.startBackgroundKeepAlive()
+                    }
+                }
+            }
+        }
+        observers = [becomeActive, resignActive, interruption]
     }
 
     public func reloadVoices() {
@@ -107,10 +178,55 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
     }
 
+    private func startBackgroundKeepAlive() {
+        activateBackgroundAudioSession()
+        if let player = keepAlivePlayer {
+            if !player.isPlaying { player.play() }
+            return
+        }
+        let silentWAV = Self.makeSilentWAVData(sampleRate: 8000, durationSeconds: 1)
+        do {
+            let player = try AVAudioPlayer(data: silentWAV)
+            player.numberOfLoops = -1
+            player.volume = 0.001
+            player.prepareToPlay()
+            player.play()
+            keepAlivePlayer = player
+        } catch {
+            // Non-fatal
+        }
+    }
+
+    private func stopBackgroundKeepAlive() {
+        keepAlivePlayer?.stop()
+        keepAlivePlayer = nil
+    }
+
+    private static func makeSilentWAVData(sampleRate: UInt32, durationSeconds: Int) -> Data {
+        let numSamples = Int(sampleRate) * durationSeconds
+        let dataSize = UInt32(numSamples * 2)
+        let chunkSize = UInt32(36) + dataSize
+        var data = Data()
+        data.append(contentsOf: "RIFF".utf8)
+        data.append(contentsOf: withUnsafeBytes(of: chunkSize.littleEndian) { Array($0) })
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        data.append(contentsOf: withUnsafeBytes(of: UInt32(16).littleEndian) { Array($0) })
+        data.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) })
+        data.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) })
+        data.append(contentsOf: withUnsafeBytes(of: sampleRate.littleEndian) { Array($0) })
+        data.append(contentsOf: withUnsafeBytes(of: (sampleRate * 2).littleEndian) { Array($0) })
+        data.append(contentsOf: withUnsafeBytes(of: UInt16(2).littleEndian) { Array($0) })
+        data.append(contentsOf: withUnsafeBytes(of: UInt16(16).littleEndian) { Array($0) })
+        data.append(contentsOf: "data".utf8)
+        data.append(contentsOf: withUnsafeBytes(of: dataSize.littleEndian) { Array($0) })
+        data.append(Data(count: Int(dataSize)))
+        return data
+    }
+
     public func speakTestPhrase() {
         activateBackgroundAudioSession()
         syncTTSSettings()
-        handleIncomingSubtitle("Привет! SubVoice готов озвучивать субтитры на iPhone.")
+        handleIncomingSubtitle("Привет! SubVoice готов озвучивать субтитры поверх игры.", ignoreForegroundCheck: true)
     }
 
     public func stopSpeaking() {
@@ -177,7 +293,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
     }
 
-    public func handleIncomingSubtitle(_ rawText: String) {
+    public func handleIncomingSubtitle(_ rawText: String, ignoreForegroundCheck: Bool = false) {
+        // Ignore SubVoice's own UI when app is active in foreground
+        if !ignoreForegroundCheck && isAppInForeground {
+            return
+        }
+
         let cleaned = SpeechCleaner.cleanForSpeech(rawText)
         guard !cleaned.isEmpty else { return }
         guard !deduplicator.isDuplicate(cleaned) else { return }

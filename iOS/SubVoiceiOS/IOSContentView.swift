@@ -46,6 +46,8 @@ struct IOSContentView: View {
                         Text(coordinator.statusMessage)
                             .font(.subheadline)
                     }
+
+                    Toggle("Фоновый режим для игр (Keep-Alive)", isOn: $coordinator.keepAliveEnabled)
                 }
 
                 Section("Озвучка (Автономно / Gemini)") {

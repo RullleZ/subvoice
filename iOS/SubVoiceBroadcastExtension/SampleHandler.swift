@@ -2,6 +2,7 @@ import Foundation
 import ReplayKit
 import Vision
 import Network
+import ImageIO
 
 final class SampleHandler: RPBroadcastSampleHandler {
     private var lastOCRTime: TimeInterval = 0
@@ -32,24 +33,36 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard !isProcessingFrame, now - lastOCRTime >= minOCRInterval else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
+        let orientation = extractOrientation(from: sampleBuffer)
         isProcessingFrame = true
         lastOCRTime = now
 
         ocrQueue.async { [weak self] in
             defer { self?.isProcessingFrame = false }
-            self?.recognizeSubtitles(in: pixelBuffer)
+            self?.recognizeSubtitles(in: pixelBuffer, orientation: orientation)
         }
     }
 
-    private func recognizeSubtitles(in pixelBuffer: CVPixelBuffer) {
+    private func extractOrientation(from sampleBuffer: CMSampleBuffer) -> CGImagePropertyOrientation {
+        guard let rawValue = CMGetAttachment(
+            sampleBuffer,
+            key: RPVideoSampleOrientationKey as CFString,
+            attachmentModeOut: nil
+        ) as? NSNumber else {
+            return .up
+        }
+        return CGImagePropertyOrientation(rawValue: rawValue.uint32Value) ?? .up
+    }
+
+    private func recognizeSubtitles(in pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.recognitionLanguages = ["ru-RU", "en-US"]
         request.usesLanguageCorrection = true
         // Vision ROI uses bottom-left origin: scan bottom subtitle strip to save memory & CPU
-        request.regionOfInterest = CGRect(x: 0.05, y: 0.04, width: 0.90, height: 0.28)
+        request.regionOfInterest = CGRect(x: 0.05, y: 0.03, width: 0.90, height: 0.35)
 
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
         do {
             try handler.perform([request])
             guard let observations = request.results, !observations.isEmpty else { return }
@@ -66,8 +79,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private func connectToMainApp() {
         let conn = NWConnection(host: "127.0.0.1", port: 19876, using: .tcp)
         conn.stateUpdateHandler = { [weak self] state in
-            if case .failed = state {
+            switch state {
+            case .failed, .cancelled:
                 self?.connection = nil
+            default:
+                break
             }
         }
         conn.start(queue: networkQueue)
@@ -79,6 +95,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
             connectToMainApp()
         }
         guard let data = (text + "\n").data(using: .utf8) else { return }
-        connection?.send(content: data, completion: .contentProcessed { _ in })
+        connection?.send(content: data, completion: .contentProcessed { [weak self] error in
+            if error != nil {
+                self?.connection?.cancel()
+                self?.connection = nil
+            }
+        })
     }
 }

@@ -381,10 +381,11 @@ public struct SpeechCleaner: Sendable {
         let lastWordLower = words.last?.lowercased() ?? ""
         let looksTruncated = !hasTerminalPunct && danglingTrailingParticles.contains(lastWordLower)
         
+        var misspelledCount = 0
+#if canImport(AppKit)
         let checker = NSSpellChecker.shared
         let ns = trimmed as NSString
         var offset = 0
-        var misspelledCount = 0
         while offset < ns.length {
             let r = checker.checkSpelling(
                 of: trimmed,
@@ -404,6 +405,7 @@ public struct SpeechCleaner: Sendable {
             }
             offset = r.location + r.length
         }
+#endif
         
         let substantialWords = words.filter { $0.count >= 2 }.count
         let validWordCount = max(0, substantialWords - misspelledCount)

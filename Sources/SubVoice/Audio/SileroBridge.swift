@@ -367,8 +367,10 @@ public actor SileroBridge {
     }
     
     public func terminate() {
+#if os(macOS)
         serverProcess?.terminate()
         serverProcess = nil
+#endif
         isServerConfirmedReady = false
     }
     

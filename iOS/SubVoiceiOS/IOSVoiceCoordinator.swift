@@ -114,7 +114,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     }
 
     public func stopSpeaking() {
-        ttsEngine.stopAll()
+        ttsEngine.stop()
         statusMessage = "Озвучка остановлена"
     }
 
@@ -147,12 +147,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
     }
 
-    private func handleConnection(_ connection: NWConnection) {
+    nonisolated private func handleConnection(_ connection: NWConnection) {
         connection.start(queue: networkQueue)
         receiveNextChunk(on: connection, buffer: Data())
     }
 
-    private func receiveNextChunk(on connection: NWConnection, buffer: Data) {
+    nonisolated private func receiveNextChunk(on connection: NWConnection, buffer: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             var current = buffer
@@ -181,6 +181,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         let cleaned = SpeechCleaner.cleanForSpeech(rawText)
         guard !cleaned.isEmpty else { return }
         guard !deduplicator.isDuplicate(cleaned) else { return }
+        deduplicator.markAsSpoken(cleaned)
 
         activateBackgroundAudioSession()
         lastReceivedText = cleaned
@@ -189,7 +190,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             recentLines.removeLast(recentLines.count - 30)
         }
 
-        let role = SubtitleRole(speakerName: nil, text: cleaned, gender: .narrator)
+        let role = SubtitleRole.actionHint(text: cleaned)
         ttsEngine.speakMultiple(subtitles: [StabilizedSubtitle(role: role, isClean: true)])
     }
 

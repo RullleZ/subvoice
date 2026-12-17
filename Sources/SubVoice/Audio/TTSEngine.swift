@@ -400,10 +400,10 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
                 waitForPrevious: prevTask,
                 ocrIsClean: ocrIsClean
             )
-            self.queueLock.lock()
-            self.activeQueueCount = max(0, self.activeQueueCount - 1)
-            let rem = self.activeQueueCount
-            self.queueLock.unlock()
+            let rem = self.queueLock.withLock {
+                self.activeQueueCount = max(0, self.activeQueueCount - 1)
+                return self.activeQueueCount
+            }
             self.delegate?.ttsEngineDidFinishSpeaking(text: textToSpeak)
             self.delegate?.ttsEngineQueueDidChange(count: rem)
         }
@@ -866,9 +866,9 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
                     cont.resume()
                     return
                 }
-                self.queueLock.lock()
-                self.systemSpeechContinuations.append(cont)
-                self.queueLock.unlock()
+                self.queueLock.withLock {
+                    self.systemSpeechContinuations.append(cont)
+                }
                 
                 let utterance = AVSpeechUtterance(string: text)
                 utterance.voice = voice

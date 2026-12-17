@@ -1,0 +1,56 @@
+name: SubVoiceiOS
+options:
+  bundleIdPrefix: com.subvoice
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "15.4"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+
+targets:
+  SubVoiceiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    info:
+      path: SubVoiceiOS/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.subvoice.ios
+        INFOPLIST_FILE: SubVoiceiOS/Info.plist
+    sources:
+      - path: SubVoiceiOS
+      - path: ../Sources/SubVoice/Core/OCREngine.swift
+      - path: ../Sources/SubVoice/Core/SubtitleParser.swift
+      - path: ../Sources/SubVoice/Core/SubtitleStabilizer.swift
+      - path: ../Sources/SubVoice/Core/Deduplicator.swift
+      - path: ../Sources/SubVoice/Core/SpeechCleaner.swift
+      - path: ../Sources/SubVoice/App/AppSettings.swift
+      - path: ../Sources/SubVoice/Audio/VoiceRoles.swift
+      - path: ../Sources/SubVoice/Audio/SpatialAudioPlayer.swift
+      - path: ../Sources/SubVoice/Audio/GeminiLiveClient.swift
+      - path: ../Sources/SubVoice/Audio/GeminiBridge.swift
+      - path: ../Sources/SubVoice/Audio/SileroBridge.swift
+      - path: ../Sources/SubVoice/Audio/TTSEngine.swift
+      - path: ../Sources/SubVoice/Resources/AuditionQuotes.swift
+    dependencies:
+      - target: SubVoiceBroadcastExtension
+
+  SubVoiceBroadcastExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    info:
+      path: SubVoiceBroadcastExtension/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.subvoice.ios.broadcast
+        INFOPLIST_FILE: SubVoiceBroadcastExtension/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+    sources:
+      - path: SubVoiceBroadcastExtension

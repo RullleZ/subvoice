@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.silero_env/
+.SubVoice-old.app/
+build_ios/
+Payload/
+*.pkg
+*.ipa
+*.xcodeproj
+Sources/SubVoice/Resources/models/

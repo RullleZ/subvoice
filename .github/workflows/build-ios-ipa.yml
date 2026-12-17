@@ -1,0 +1,51 @@
+name: Build SubVoice iOS (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "iOS/**"
+      - "Sources/SubVoice/Core/**"
+      - "Sources/SubVoice/Audio/**"
+      - ".github/workflows/build-ios-ipa.yml"
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: iOS
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project iOS/SubVoiceiOS.xcodeproj \
+            -scheme SubVoiceiOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build_ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package .ipa for Sideloadly
+        run: |
+          mkdir -p Payload
+          cp -R build_ios/Build/Products/Release-iphoneos/SubVoiceiOS.app Payload/
+          zip -r SubVoiceiOS-unsigned.ipa Payload
+
+      - name: Upload SubVoiceiOS-unsigned.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: SubVoiceiOS-unsigned-ipa
+          path: SubVoiceiOS-unsigned.ipa

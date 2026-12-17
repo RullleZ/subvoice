@@ -1,0 +1,19 @@
+#!/bin/bash
+chmod +x "/Applications/SubVoice.app/Contents/MacOS/SubVoice" 2>/dev/null || true
+xattr -cr "/Applications/SubVoice.app" 2>/dev/null || true
+# Stop any legacy silero_server.py daemon so the new v2 turbo server starts cleanly
+pkill -f "silero_server.py" 2>/dev/null || true
+
+# Allow SubVoice to toggle macOS lid-close sleep (pmset disablesleep 0/1) without repeated password prompts
+SUDOERS_TMP="/tmp/subvoice-clamshell.sudoers.$$"
+echo '%staff ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0' > "$SUDOERS_TMP"
+chmod 0440 "$SUDOERS_TMP"
+if /usr/sbin/visudo -cf "$SUDOERS_TMP" >/dev/null 2>&1; then
+    mkdir -p /etc/sudoers.d
+    chown root:wheel "$SUDOERS_TMP"
+    mv "$SUDOERS_TMP" /etc/sudoers.d/subvoice-clamshell
+else
+    rm -f "$SUDOERS_TMP"
+fi
+
+exit 0

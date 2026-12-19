@@ -1,5 +1,6 @@
 import SwiftUI
 import ReplayKit
+import PhotosUI
 
 struct BroadcastPickerView: UIViewRepresentable {
     let preferredExtension: String
@@ -18,6 +19,7 @@ struct BroadcastPickerView: UIViewRepresentable {
 
 struct IOSContentView: View {
     @StateObject private var coordinator = IOSVoiceCoordinator()
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
     private let extensionBundleID = "com.subvoice.ios.broadcast"
 
     var body: some View {
@@ -66,11 +68,20 @@ struct IOSContentView: View {
                         ZStack(alignment: .topLeading) {
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(Color.black.opacity(0.85))
-                                .overlay(
-                                    Text("Экран игры (16:9) — перетащи рамку")
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.45))
-                                )
+                                .overlay {
+                                    if let data = coordinator.roiBackgroundImageData,
+                                       let uiImage = UIImage(data: data) {
+                                        Image(uiImage: uiImage)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .opacity(coordinator.roiBackgroundOpacity)
+                                    } else {
+                                        Text("Экран игры (16:9) — перетащи рамку")
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.45))
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
 
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(Color.green.opacity(0.25))
@@ -93,6 +104,39 @@ struct IOSContentView: View {
                     }
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .padding(.vertical, 4)
+
+                    HStack {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Label(
+                                coordinator.roiBackgroundImageData == nil ? "Выбрать фон (скриншот)" : "Сменить фон",
+                                systemImage: "photo"
+                            )
+                            .font(.subheadline)
+                        }
+                        Spacer()
+                        if coordinator.roiBackgroundImageData != nil {
+                            Button("Убрать", role: .destructive) {
+                                coordinator.clearROIBackgroundImage()
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                    .onChange(of: selectedPhotoItem) { _, newItem in
+                        guard let newItem else { return }
+                        Task { @MainActor in
+                            if let data = try? await newItem.loadTransferable(type: Data.self) {
+                                coordinator.setROIBackgroundImageData(data)
+                            }
+                        }
+                    }
+
+                    if coordinator.roiBackgroundImageData != nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Прозрачность фона: \(Int(coordinator.roiBackgroundOpacity * 100))%")
+                                .font(.caption)
+                            Slider(value: $coordinator.roiBackgroundOpacity, in: 0.05...1.0, step: 0.05)
+                        }
+                    }
 
                     HStack(spacing: 8) {
                         Button("Стандарт") {

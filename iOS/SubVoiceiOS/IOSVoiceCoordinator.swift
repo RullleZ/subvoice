@@ -106,6 +106,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             pushConfigToBroadcastExtension()
         }
     }
+    @Published public var roiBackgroundOpacity: Double = 0.70 {
+        didSet {
+            UserDefaults.standard.set(roiBackgroundOpacity, forKey: "ios_roiBackgroundOpacity")
+        }
+    }
+    @Published public var roiBackgroundImageData: Data? = nil
     @Published public var availableVoices: [VoiceOption] = []
 
     public let ttsEngine = TTSEngine()
@@ -144,6 +150,10 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         if UserDefaults.standard.object(forKey: "ios_roiWidth") != nil {
             self.roiWidth = UserDefaults.standard.double(forKey: "ios_roiWidth")
         }
+        if UserDefaults.standard.object(forKey: "ios_roiBackgroundOpacity") != nil {
+            self.roiBackgroundOpacity = UserDefaults.standard.double(forKey: "ios_roiBackgroundOpacity")
+        }
+        self.roiBackgroundImageData = Self.loadSavedROIBackgroundData()
 
         ttsEngine.delegate = self
         ttsEngine.allowCloudFallbackToLocal = true
@@ -353,6 +363,35 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         roiBottomOffset = bottom
         roiHeight = height
         roiWidth = width
+    }
+
+    private static var roiBackgroundFileURL: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return docs.appendingPathComponent("roi_background.jpg")
+    }
+
+    private static func loadSavedROIBackgroundData() -> Data? {
+        try? Data(contentsOf: roiBackgroundFileURL)
+    }
+
+    public func setROIBackgroundImageData(_ rawData: Data?) {
+        guard let rawData else {
+            clearROIBackgroundImage()
+            return
+        }
+        if let image = UIImage(data: rawData),
+           let jpeg = image.jpegData(compressionQuality: 0.75) {
+            roiBackgroundImageData = jpeg
+            try? jpeg.write(to: Self.roiBackgroundFileURL, options: .atomic)
+        } else {
+            roiBackgroundImageData = rawData
+            try? rawData.write(to: Self.roiBackgroundFileURL, options: .atomic)
+        }
+    }
+
+    public func clearROIBackgroundImage() {
+        roiBackgroundImageData = nil
+        try? FileManager.default.removeItem(at: Self.roiBackgroundFileURL)
     }
 
     private func buildConfigPayloadData() -> Data? {

@@ -223,7 +223,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     @Published public var enginePreset: VoiceEnginePreset = .system
 
     public let ttsEngine = TTSEngine()
-    private let subtitleParser = SubtitleParser()
+    private var subtitleParser = SubtitleParser()
     private let deduplicator = Deduplicator(historyRetentionSeconds: 12.0)
     private var listener: NWListener?
     private let networkQueue = DispatchQueue(label: "subvoice.ios.broadcast.receiver")

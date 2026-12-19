@@ -220,66 +220,6 @@ struct IOSContentView: View {
                         }
                     }
 
-                    if coordinator.enginePreset == .kokoro {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(
-                                KokoroLocalEngine.isRuntimeAvailable
-                                    ? (coordinator.isKokoroModelReady ? "✅ Рантайм и модель Kokoro-RU готовы" : "⚠️ Рантайм готов, но файлы модели не скачаны")
-                                    : "ℹ️ В этой сборке нет sherpa-onnx XCFramework (используется откат на iOS)."
-                            )
-                            .font(.caption)
-                            .foregroundStyle(coordinator.isKokoroModelReady && KokoroLocalEngine.isRuntimeAvailable ? .green : .orange)
-
-                            TextField("URL model.onnx", text: $coordinator.kokoroModelURL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.caption)
-                            TextField("URL tokens.txt", text: $coordinator.kokoroTokensURL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.caption)
-                            TextField("URL voices.bin", text: $coordinator.kokoroVoicesURL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.caption)
-
-                            if coordinator.isDownloadingKokoro {
-                                ProgressView(value: coordinator.kokoroDownloadProgress)
-                            }
-                            if !coordinator.kokoroStatusMessage.isEmpty {
-                                Text(coordinator.kokoroStatusMessage)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        let hasAllKokoroURLs = !coordinator.kokoroModelURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            && !coordinator.kokoroTokensURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            && !coordinator.kokoroVoicesURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-                        Button {
-                            coordinator.downloadKokoroModel()
-                        } label: {
-                            Label(
-                                coordinator.isDownloadingKokoro ? "Загрузка модели..." : "Скачать файлы Kokoro-RU",
-                                systemImage: "arrow.down.circle.fill"
-                            )
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(coordinator.isDownloadingKokoro || !hasAllKokoroURLs)
-
-                        if coordinator.isKokoroModelReady {
-                            Button(role: .destructive) {
-                                coordinator.deleteKokoroModel()
-                            } label: {
-                                Label("Удалить модель Kokoro-RU", systemImage: "trash")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-
                     let femaleOpts = filteredVoices(coordinator.femaleVoiceOptions)
                     let maleOpts = filteredVoices(coordinator.maleVoiceOptions)
                     let narratorOpts = filteredVoices(coordinator.narratorVoiceOptions)
@@ -431,8 +371,6 @@ struct IOSContentView: View {
             return "Оффлайн-голоса iOS (AVSpeechSynthesizer). Работают без интернета и без Mac."
         case .edge:
             return "Прямой WebSocket к Microsoft Edge TTS (Светлана и Дмитрий) — без Mac и без API-ключа. Нужен интернет."
-        case .kokoro:
-            return "Локальные голоса Kokoro-RU (Света, Маша, Дима) на iPhone через sherpa-onnx. Требуется загрузка модели."
         case .gemini:
             return "Облачные голоса Gemini Live. Требуется API-ключ ниже (при ошибке сработает откат на iOS)."
         }
@@ -443,12 +381,10 @@ struct IOSContentView: View {
         switch coordinator.enginePreset {
         case .edge:
             filtered = options.filter { $0.engine == "Edge" }
-        case .kokoro:
-            filtered = options.filter { $0.engine == "Kokoro" }
         case .gemini:
             filtered = options.filter { $0.engine == "Gemini" }
         case .system:
-            filtered = options.filter { $0.engine != "Gemini" && $0.engine != "Edge" && $0.engine != "Kokoro" }
+            filtered = options.filter { $0.engine != "Gemini" && $0.engine != "Edge" }
         }
         return filtered.isEmpty ? options : filtered
     }

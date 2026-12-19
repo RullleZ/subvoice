@@ -36,7 +36,6 @@ targets:
       - path: ../Sources/SubVoice/Audio/GeminiLiveClient.swift
       - path: ../Sources/SubVoice/Audio/GeminiBridge.swift
       - path: ../Sources/SubVoice/Audio/EdgeTTSClient.swift
-      - path: ../Sources/SubVoice/Audio/KokoroLocalEngine.swift
       - path: ../Sources/SubVoice/Audio/SileroBridge.swift
       - path: ../Sources/SubVoice/Audio/TTSEngine.swift
       - path: ../Sources/SubVoice/Resources/AuditionQuotes.swift

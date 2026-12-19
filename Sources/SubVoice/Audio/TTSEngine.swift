@@ -28,7 +28,6 @@ public struct VoiceOption: Identifiable, Hashable, Sendable {
         case "Gemini": icon = "✨ [Gemini Live]"
         case "Qwen3": icon = "🧠 [Qwen3 MLX]"
         case "Edge": icon = "☁️ [Edge TTS]"
-        case "Kokoro": icon = "🎙️ [Kokoro]"
         case "Piper": icon = "🎙️ [Piper]"
         case "Silero": icon = "🔥 [Silero]"
         default:
@@ -158,8 +157,6 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
     public func getFemaleVoiceOptions() -> [VoiceOption] {
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:svetlana", name: "Светлана (Edge Neural Стриминг)", engine: "Edge", gender: "Женский", isEnhanced: true),
-            VoiceOption(id: "kokoro:sveta", name: "Света (Kokoro-RU Локально)", engine: "Kokoro", gender: "Женский", isEnhanced: true),
-            VoiceOption(id: "kokoro:masha", name: "Маша (Kokoro-RU Локально)", engine: "Kokoro", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "qwen3:serena", name: "Русский женский (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "gemini:Kore", name: "Коре (Gemini Live Выразительный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "gemini:Aoede", name: "Аэда (Gemini Live Бархатный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
@@ -201,7 +198,6 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
     public func getMaleVoiceOptions() -> [VoiceOption] {
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:dmitry", name: "Дмитрий (Edge Neural Стриминг)", engine: "Edge", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "kokoro:dima", name: "Дима (Kokoro-RU Локально)", engine: "Kokoro", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "qwen3:ryan", name: "Русский мужской (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Puck", name: "Пак (Gemini Live Живой дубляж)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Charon", name: "Харон (Gemini Live Кинематографичный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
@@ -243,7 +239,6 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
     public func getNarratorVoiceOptions() -> [VoiceOption] {
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:dmitry", name: "Дмитрий (Edge Neural Стриминг)", engine: "Edge", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "kokoro:dima", name: "Дима (Kokoro-RU Локально)", engine: "Kokoro", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "qwen3:ryan", name: "Русский мужской (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Charon", name: "Харон (Gemini Live Диктор)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Puck", name: "Пак (Gemini Live)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
@@ -695,7 +690,6 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         // 1. Start synthesis immediately in background (prefetch while previous phrase is still speaking!)
         let streamState = StreamPlaybackState()
         let geminiVoice = voiceID.hasPrefix("gemini:") ? String(voiceID.dropFirst(7)) : nil
-        let kokoroVoiceID = voiceID.hasPrefix("kokoro:") ? voiceID : nil
         let sileroSpk = voiceID.hasPrefix("silero:") ? String(voiceID.dropFirst(7)) : nil
         let localStreamSpk = (voiceID.hasPrefix("edge:") || voiceID.hasPrefix("qwen3:")) ? voiceID : nil
         let directEdgeVoiceID: String? = {
@@ -759,21 +753,6 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
                         voiceID: eVoice,
                         ratePercent: ratePct,
                         pitchHz: pitchVal
-                    )
-                    return .success(url)
-                } catch {
-                    return .failure(error)
-                }
-            }
-        }
-        let kokoroSynthTask: Task<Result<URL, Error>, Never>? = kokoroVoiceID.map { kVoice in
-            let kSpeed = speed
-            return Task {
-                do {
-                    let url = try await KokoroLocalEngine.shared.synthesizeToWAVFile(
-                        text: text,
-                        voiceID: kVoice,
-                        speed: kSpeed
                     )
                     return .success(url)
                 } catch {
@@ -876,22 +855,6 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
                 if !self.allowCloudFallbackToLocal {
                     return
                 }
-            }
-        }
-
-        if let kTask = kokoroSynthTask {
-            let result = await kTask.value
-            guard isNotStopped(stopGen) else { return }
-            switch result {
-            case .success(let wavURL):
-                await playFileAndWait(url: wavURL, text: text, role: role, channel: channel, pan: pan, speed: speed, volume: volume)
-                return
-            case .failure(let error):
-                let errText = error.localizedDescription
-                await MainActor.run {
-                    self.delegate?.ttsEngineDidEncounterError("⚠️ Kokoro: \(errText)")
-                }
-                // Fall through to system voice so subtitles are never silent
             }
         }
 

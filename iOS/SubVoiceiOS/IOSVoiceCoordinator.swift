@@ -26,7 +26,6 @@ private final class BroadcastConnectionRegistry: @unchecked Sendable {
 public enum VoiceEnginePreset: String, CaseIterable, Identifiable, Sendable {
     case system
     case edge
-    case kokoro
     case gemini
 
     public var id: String { rawValue }
@@ -35,7 +34,6 @@ public enum VoiceEnginePreset: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .system: return "🍏 iOS"
         case .edge: return "☁️ Edge"
-        case .kokoro: return "🎙️ Kokoro"
         case .gemini: return "✨ Gemini"
         }
     }
@@ -140,19 +138,6 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
-    @Published public var kokoroModelURL: String = "" {
-        didSet { UserDefaults.standard.set(kokoroModelURL, forKey: "ios_kokoroModelURL") }
-    }
-    @Published public var kokoroTokensURL: String = "" {
-        didSet { UserDefaults.standard.set(kokoroTokensURL, forKey: "ios_kokoroTokensURL") }
-    }
-    @Published public var kokoroVoicesURL: String = "" {
-        didSet { UserDefaults.standard.set(kokoroVoicesURL, forKey: "ios_kokoroVoicesURL") }
-    }
-    @Published public var isDownloadingKokoro: Bool = false
-    @Published public var kokoroDownloadProgress: Double = 0.0
-    @Published public var kokoroStatusMessage: String = ""
-    @Published public var isKokoroModelReady: Bool = false
     @Published public var multiSpeakerMode: MultiSpeakerMode = .sequential {
         didSet {
             UserDefaults.standard.set(multiSpeakerMode.rawValue, forKey: "ios_multiSpeakerMode")
@@ -256,10 +241,6 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         if UserDefaults.standard.object(forKey: "ios_edgePitchHz") != nil {
             self.edgePitchHz = UserDefaults.standard.integer(forKey: "ios_edgePitchHz")
         }
-        self.kokoroModelURL = UserDefaults.standard.string(forKey: "ios_kokoroModelURL") ?? ""
-        self.kokoroTokensURL = UserDefaults.standard.string(forKey: "ios_kokoroTokensURL") ?? ""
-        self.kokoroVoicesURL = UserDefaults.standard.string(forKey: "ios_kokoroVoicesURL") ?? ""
-        self.isKokoroModelReady = KokoroLocalEngine.shared.isModelReady
         if let rawMode = UserDefaults.standard.string(forKey: "ios_multiSpeakerMode"),
            let mode = MultiSpeakerMode(rawValue: rawMode) {
             self.multiSpeakerMode = mode
@@ -391,7 +372,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
         availableVoices = list
 
-        let supportedEngines: Set<String> = ["Edge", "Kokoro", "Gemini", "macOS", "iOS"]
+        let supportedEngines: Set<String> = ["Edge", "Gemini", "macOS", "iOS"]
         let fallbackVoices = list
         var femaleOpts = ttsEngine.getFemaleVoiceOptions().filter { supportedEngines.contains($0.engine) }
         var maleOpts = ttsEngine.getMaleVoiceOptions().filter { supportedEngines.contains($0.engine) }
@@ -465,12 +446,6 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         narratorVoiceID = "edge:dmitry"
     }
 
-    private func ensureKokoroVoiceIDs() {
-        if !femaleVoiceID.hasPrefix("kokoro:") { femaleVoiceID = "kokoro:sveta" }
-        if !maleVoiceID.hasPrefix("kokoro:") { maleVoiceID = "kokoro:dima" }
-        if !narratorVoiceID.hasPrefix("kokoro:") { narratorVoiceID = "kokoro:dima" }
-    }
-
     public func applyEnginePreset(_ preset: VoiceEnginePreset, haptic: Bool = true) {
         enginePreset = preset
         UserDefaults.standard.set(preset.rawValue, forKey: "ios_enginePreset")
@@ -481,9 +456,6 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         case .edge:
             useGemini = false
             ensureEdgeVoiceIDs()
-        case .kokoro:
-            useGemini = false
-            ensureKokoroVoiceIDs()
         case .gemini:
             useGemini = true
             ensureGeminiVoiceIDs()
@@ -492,53 +464,6 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
         syncTTSSettings()
-    }
-
-    public func downloadKokoroModel() {
-        guard !isDownloadingKokoro else { return }
-        let mURL = kokoroModelURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tURL = kokoroTokensURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let vURL = kokoroVoicesURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !mURL.isEmpty, !tURL.isEmpty, !vURL.isEmpty else {
-            kokoroStatusMessage = "⚠️ Сначала укажите все 3 URL: model.onnx, tokens.txt и voices.bin"
-            return
-        }
-        isDownloadingKokoro = true
-        kokoroDownloadProgress = 0.0
-        kokoroStatusMessage = "Начинаю загрузку..."
-        Task {
-            do {
-                try await KokoroLocalEngine.shared.downloadFiles(
-                    modelURLString: mURL,
-                    tokensURLString: tURL,
-                    voicesURLString: vURL
-                ) { progress, message in
-                    Task { @MainActor in
-                        self.kokoroDownloadProgress = progress
-                        self.kokoroStatusMessage = message
-                    }
-                }
-                await MainActor.run {
-                    self.isDownloadingKokoro = false
-                    self.isKokoroModelReady = KokoroLocalEngine.shared.isModelReady
-                    let sizeMB = String(format: "%.1f", KokoroLocalEngine.shared.downloadedSizeMB)
-                    self.kokoroStatusMessage = "✅ Модель загружена (\(sizeMB) МБ)"
-                }
-            } catch {
-                await MainActor.run {
-                    self.isDownloadingKokoro = false
-                    self.isKokoroModelReady = KokoroLocalEngine.shared.isModelReady
-                    self.kokoroStatusMessage = "❌ \(error.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    public func deleteKokoroModel() {
-        KokoroLocalEngine.shared.deleteModelFiles()
-        isKokoroModelReady = false
-        kokoroDownloadProgress = 0.0
-        kokoroStatusMessage = "Модель удалена"
     }
 
     public func syncTTSSettings() {
@@ -561,10 +486,6 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             ttsEngine.femaleVoiceID = femaleVoiceID.hasPrefix("edge:") ? femaleVoiceID : "edge:svetlana"
             ttsEngine.maleVoiceID = maleVoiceID.hasPrefix("edge:") ? maleVoiceID : "edge:dmitry"
             ttsEngine.narratorVoiceID = narratorVoiceID.hasPrefix("edge:") ? narratorVoiceID : "edge:dmitry"
-        case .kokoro:
-            ttsEngine.femaleVoiceID = femaleVoiceID.hasPrefix("kokoro:") ? femaleVoiceID : "kokoro:sveta"
-            ttsEngine.maleVoiceID = maleVoiceID.hasPrefix("kokoro:") ? maleVoiceID : "kokoro:dima"
-            ttsEngine.narratorVoiceID = narratorVoiceID.hasPrefix("kokoro:") ? narratorVoiceID : "kokoro:dima"
         case .gemini:
             if !ttsEngine.geminiApiKey.isEmpty {
                 ttsEngine.maleVoiceID = maleVoiceID.hasPrefix("gemini:") ? maleVoiceID : "gemini:Puck"

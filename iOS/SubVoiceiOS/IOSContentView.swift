@@ -177,37 +177,161 @@ struct IOSContentView: View {
                     }
                 }
 
-                Section("Озвучка (Мужской / Женский / Gemini)") {
-                    Picker("👨 Мужской голос (оффлайн)", selection: $coordinator.maleVoiceID) {
-                        ForEach(coordinator.availableVoices) { voice in
-                            Text(voice.displayName).tag(voice.id)
+                Section("Озвучка (Быстрое переключение голосов)") {
+                    Picker(
+                        "Движок",
+                        selection: Binding(
+                            get: { coordinator.enginePreset },
+                            set: { coordinator.applyEnginePreset($0) }
+                        )
+                    ) {
+                        ForEach(VoiceEnginePreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(enginePresetDescription)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    if coordinator.enginePreset == .edge {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Темп речи Edge: \(String(format: "%+d%%", coordinator.edgeRatePercent))")
+                                .font(.caption)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(coordinator.edgeRatePercent) },
+                                    set: { coordinator.edgeRatePercent = Int($0) }
+                                ),
+                                in: -30...40,
+                                step: 5
+                            )
+                            Text("Тон / Высота Edge: \(String(format: "%+dHz", coordinator.edgePitchHz))")
+                                .font(.caption)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(coordinator.edgePitchHz) },
+                                    set: { coordinator.edgePitchHz = Int($0) }
+                                ),
+                                in: -20...20,
+                                step: 2
+                            )
                         }
                     }
 
-                    Picker("👩 Женский голос (оффлайн)", selection: $coordinator.femaleVoiceID) {
-                        ForEach(coordinator.availableVoices) { voice in
+                    if coordinator.enginePreset == .kokoro {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(
+                                KokoroLocalEngine.isRuntimeAvailable
+                                    ? (coordinator.isKokoroModelReady ? "✅ Рантайм и модель Kokoro-RU готовы" : "⚠️ Рантайм готов, но файлы модели не скачаны")
+                                    : "ℹ️ В этой сборке нет sherpa-onnx XCFramework (используется откат на iOS)."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(coordinator.isKokoroModelReady && KokoroLocalEngine.isRuntimeAvailable ? .green : .orange)
+
+                            TextField("URL model.onnx", text: $coordinator.kokoroModelURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.caption)
+                            TextField("URL tokens.txt", text: $coordinator.kokoroTokensURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.caption)
+                            TextField("URL voices.bin", text: $coordinator.kokoroVoicesURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.caption)
+
+                            if coordinator.isDownloadingKokoro {
+                                ProgressView(value: coordinator.kokoroDownloadProgress)
+                            }
+                            if !coordinator.kokoroStatusMessage.isEmpty {
+                                Text(coordinator.kokoroStatusMessage)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Button {
+                            coordinator.downloadKokoroModel()
+                        } label: {
+                            Label(
+                                coordinator.isDownloadingKokoro ? "Загрузка модели..." : "Скачать файлы Kokoro-RU",
+                                systemImage: "arrow.down.circle.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(coordinator.isDownloadingKokoro)
+
+                        if coordinator.isKokoroModelReady {
+                            Button(role: .destructive) {
+                                coordinator.deleteKokoroModel()
+                            } label: {
+                                Label("Удалить модель Kokoro-RU", systemImage: "trash")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    let femaleOpts = filteredVoices(coordinator.femaleVoiceOptions)
+                    let maleOpts = filteredVoices(coordinator.maleVoiceOptions)
+                    let narratorOpts = filteredVoices(coordinator.narratorVoiceOptions)
+
+                    Picker("👩 Женский (Лусия)", selection: $coordinator.femaleVoiceID) {
+                        ForEach(femaleOpts) { voice in
                             Text(voice.displayName).tag(voice.id)
                         }
+                    }
+                    roleTestButton(
+                        title: "Тест женского",
+                        playingTitle: "Играет женский — нажми для стопа",
+                        kind: .female
+                    ) {
+                        coordinator.testVoice(role: .female)
+                    }
+
+                    Picker("👨 Мужской (Джейсон)", selection: $coordinator.maleVoiceID) {
+                        ForEach(maleOpts) { voice in
+                            Text(voice.displayName).tag(voice.id)
+                        }
+                    }
+                    roleTestButton(
+                        title: "Тест мужского",
+                        playingTitle: "Играет мужской — нажми для стопа",
+                        kind: .male
+                    ) {
+                        coordinator.testVoice(role: .male)
                     }
 
                     Picker("📢 Диктор / без имени", selection: $coordinator.narratorVoiceID) {
-                        ForEach(coordinator.availableVoices) { voice in
+                        ForEach(narratorOpts) { voice in
                             Text(voice.displayName).tag(voice.id)
                         }
                     }
-
-                    Button("Скачать больше голосов в Настройках iOS") {
-                        coordinator.ttsEngine.openSystemVoiceSettings()
+                    roleTestButton(
+                        title: "Тест диктора",
+                        playingTitle: "Играет диктор — нажми для стопа",
+                        kind: .narrator
+                    ) {
+                        coordinator.testVoice(role: .narrator)
                     }
-                    .font(.caption)
+
+                    if coordinator.enginePreset == .system {
+                        Button("Скачать больше голосов в Настройках iOS") {
+                            coordinator.ttsEngine.openSystemVoiceSettings()
+                        }
+                        .font(.caption)
+                    }
 
                     HStack {
                         Text("Скорость: \(String(format: "%.2fx", coordinator.speechRate))")
                         Slider(value: $coordinator.speechRate, in: 0.7...1.5, step: 0.05)
                     }
 
-                    Toggle("Использовать Gemini TTS (облако)", isOn: $coordinator.useGemini)
-                    if coordinator.useGemini || coordinator.aiRephraseEnabled {
+                    if coordinator.useGemini || coordinator.enginePreset == .gemini || coordinator.aiRephraseEnabled {
                         SecureField("Gemini API Key (для TTS и перефразирования)", text: $coordinator.geminiApiKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -237,21 +361,46 @@ struct IOSContentView: View {
                     }
 
                     // Separate bordered buttons avoid SwiftUI Form's merged HStack tap bug
+                    let isDialoguePlaying = coordinator.isSpeaking && coordinator.activeTestKind == .dialogue
                     Button {
                         coordinator.speakTestPhrase()
                     } label: {
-                        Label("Тест голоса (Муж + Жен)", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            isDialoguePlaying ? "Озвучивается диалог... (нажми для стопа)" : "Тест голоса (Муж + Жен)",
+                            systemImage: isDialoguePlaying ? "waveform" : "play.fill"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(isDialoguePlaying ? .orange : .accentColor)
 
-                    Button(role: .destructive) {
-                        coordinator.stopSpeaking()
-                    } label: {
-                        Label("Стоп", systemImage: "stop.fill")
-                            .frame(maxWidth: .infinity)
+                    if coordinator.isSpeaking {
+                        Button(role: .destructive) {
+                            coordinator.stopSpeaking()
+                        } label: {
+                            Label("Стоп (идёт озвучка)", systemImage: "stop.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                    } else if coordinator.stopJustPressed {
+                        Button {
+                            coordinator.stopSpeaking()
+                        } label: {
+                            Label("Остановлено", systemImage: "checkmark.circle.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.green)
+                    } else {
+                        Button(role: .destructive) {
+                            coordinator.stopSpeaking()
+                        } label: {
+                            Label("Стоп", systemImage: "stop.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
                 }
 
                 Section("Очередь и режимы озвучки") {
@@ -311,6 +460,60 @@ struct IOSContentView: View {
                 }
             }
             .navigationTitle("SubVoice iOS")
+        }
+    }
+
+    private var enginePresetDescription: String {
+        switch coordinator.enginePreset {
+        case .system:
+            return "Оффлайн-голоса iOS (AVSpeechSynthesizer). Работают без интернета и без Mac."
+        case .edge:
+            return "Прямой WebSocket к Microsoft Edge TTS (Светлана и Дмитрий) — без Mac и без API-ключа. Нужен интернет."
+        case .kokoro:
+            return "Локальные голоса Kokoro-RU (Света, Маша, Дима) на iPhone через sherpa-onnx. Требуется загрузка модели."
+        case .gemini:
+            return "Облачные голоса Gemini Live. Требуется API-ключ ниже (при ошибке сработает откат на iOS)."
+        }
+    }
+
+    private func filteredVoices(_ options: [VoiceOption]) -> [VoiceOption] {
+        let filtered: [VoiceOption]
+        switch coordinator.enginePreset {
+        case .edge:
+            filtered = options.filter { $0.engine == "Edge" }
+        case .kokoro:
+            filtered = options.filter { $0.engine == "Kokoro" }
+        case .gemini:
+            filtered = options.filter { $0.engine == "Gemini" }
+        case .system:
+            filtered = options.filter { $0.engine != "Gemini" && $0.engine != "Edge" && $0.engine != "Kokoro" }
+        }
+        return filtered.isEmpty ? options : filtered
+    }
+
+    @ViewBuilder
+    private func roleTestButton(
+        title: String,
+        playingTitle: String,
+        kind: VoiceTestKind,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isPlayingThis = coordinator.isSpeaking && coordinator.activeTestKind == kind
+        if isPlayingThis {
+            Button(action: action) {
+                Label(playingTitle, systemImage: "waveform")
+                    .font(.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        } else {
+            Button(action: action) {
+                Label(title, systemImage: "play.circle")
+                    .font(.caption)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
         }
     }
 }

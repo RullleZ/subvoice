@@ -23,6 +23,31 @@ private final class BroadcastConnectionRegistry: @unchecked Sendable {
     }
 }
 
+public enum VoiceEnginePreset: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case edge
+    case kokoro
+    case gemini
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "🍏 iOS"
+        case .edge: return "☁️ Edge"
+        case .kokoro: return "🎙️ Kokoro"
+        case .gemini: return "✨ Gemini"
+        }
+    }
+}
+
+public enum VoiceTestKind: Equatable, Sendable {
+    case female
+    case male
+    case narrator
+    case dialogue
+}
+
 @MainActor
 public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     @Published public var isListeningForBroadcast = false
@@ -54,21 +79,46 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     }
     @Published public var geminiTestStatus: String = ""
     @Published public var isTestingGemini: Bool = false
+    @Published public var isSpeaking: Bool = false
+    @Published public var speechQueueCount: Int = 0
+    @Published public var activeTestKind: VoiceTestKind? = nil
+    @Published public var stopJustPressed: Bool = false
     @Published public var maleVoiceID: String = "" {
         didSet {
             UserDefaults.standard.set(maleVoiceID, forKey: "ios_maleVoiceID")
+            if !maleVoiceID.isEmpty {
+                if maleVoiceID.hasPrefix("gemini:") {
+                    UserDefaults.standard.set(maleVoiceID, forKey: "ios_lastGeminiMaleVoiceID")
+                } else if isSystemVoiceID(maleVoiceID) {
+                    UserDefaults.standard.set(maleVoiceID, forKey: "ios_lastSystemMaleVoiceID")
+                }
+            }
             syncTTSSettings()
         }
     }
     @Published public var femaleVoiceID: String = "" {
         didSet {
             UserDefaults.standard.set(femaleVoiceID, forKey: "ios_femaleVoiceID")
+            if !femaleVoiceID.isEmpty {
+                if femaleVoiceID.hasPrefix("gemini:") {
+                    UserDefaults.standard.set(femaleVoiceID, forKey: "ios_lastGeminiFemaleVoiceID")
+                } else if isSystemVoiceID(femaleVoiceID) {
+                    UserDefaults.standard.set(femaleVoiceID, forKey: "ios_lastSystemFemaleVoiceID")
+                }
+            }
             syncTTSSettings()
         }
     }
     @Published public var narratorVoiceID: String = "" {
         didSet {
             UserDefaults.standard.set(narratorVoiceID, forKey: "ios_narratorVoiceID")
+            if !narratorVoiceID.isEmpty {
+                if narratorVoiceID.hasPrefix("gemini:") {
+                    UserDefaults.standard.set(narratorVoiceID, forKey: "ios_lastGeminiNarratorVoiceID")
+                } else if isSystemVoiceID(narratorVoiceID) {
+                    UserDefaults.standard.set(narratorVoiceID, forKey: "ios_lastSystemNarratorVoiceID")
+                }
+            }
             syncTTSSettings()
         }
     }
@@ -78,6 +128,31 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
+    @Published public var edgeRatePercent: Int = 0 {
+        didSet {
+            UserDefaults.standard.set(edgeRatePercent, forKey: "ios_edgeRatePercent")
+            syncTTSSettings()
+        }
+    }
+    @Published public var edgePitchHz: Int = 0 {
+        didSet {
+            UserDefaults.standard.set(edgePitchHz, forKey: "ios_edgePitchHz")
+            syncTTSSettings()
+        }
+    }
+    @Published public var kokoroModelURL: String = "" {
+        didSet { UserDefaults.standard.set(kokoroModelURL, forKey: "ios_kokoroModelURL") }
+    }
+    @Published public var kokoroTokensURL: String = "" {
+        didSet { UserDefaults.standard.set(kokoroTokensURL, forKey: "ios_kokoroTokensURL") }
+    }
+    @Published public var kokoroVoicesURL: String = "" {
+        didSet { UserDefaults.standard.set(kokoroVoicesURL, forKey: "ios_kokoroVoicesURL") }
+    }
+    @Published public var isDownloadingKokoro: Bool = false
+    @Published public var kokoroDownloadProgress: Double = 0.0
+    @Published public var kokoroStatusMessage: String = ""
+    @Published public var isKokoroModelReady: Bool = false
     @Published public var multiSpeakerMode: MultiSpeakerMode = .sequential {
         didSet {
             UserDefaults.standard.set(multiSpeakerMode.rawValue, forKey: "ios_multiSpeakerMode")
@@ -151,6 +226,10 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     }
     @Published public var roiBackgroundImageData: Data? = nil
     @Published public var availableVoices: [VoiceOption] = []
+    @Published public var femaleVoiceOptions: [VoiceOption] = []
+    @Published public var maleVoiceOptions: [VoiceOption] = []
+    @Published public var narratorVoiceOptions: [VoiceOption] = []
+    @Published public var enginePreset: VoiceEnginePreset = .system
 
     public let ttsEngine = TTSEngine()
     private let subtitleParser = SubtitleParser()
@@ -161,6 +240,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     private let connectionRegistry = BroadcastConnectionRegistry()
     private var keepAlivePlayer: AVAudioPlayer?
     private var observers: [NSObjectProtocol] = []
+    private var stopFeedbackTask: Task<Void, Never>? = nil
 
     public init() {
         self.useGemini = UserDefaults.standard.bool(forKey: "ios_useGemini")
@@ -170,6 +250,16 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         self.narratorVoiceID = UserDefaults.standard.string(forKey: "ios_narratorVoiceID") ?? ""
         let savedRate = UserDefaults.standard.float(forKey: "ios_speechRate")
         self.speechRate = savedRate > 0 ? savedRate : 1.05
+        if UserDefaults.standard.object(forKey: "ios_edgeRatePercent") != nil {
+            self.edgeRatePercent = UserDefaults.standard.integer(forKey: "ios_edgeRatePercent")
+        }
+        if UserDefaults.standard.object(forKey: "ios_edgePitchHz") != nil {
+            self.edgePitchHz = UserDefaults.standard.integer(forKey: "ios_edgePitchHz")
+        }
+        self.kokoroModelURL = UserDefaults.standard.string(forKey: "ios_kokoroModelURL") ?? ""
+        self.kokoroTokensURL = UserDefaults.standard.string(forKey: "ios_kokoroTokensURL") ?? ""
+        self.kokoroVoicesURL = UserDefaults.standard.string(forKey: "ios_kokoroVoicesURL") ?? ""
+        self.isKokoroModelReady = KokoroLocalEngine.shared.isModelReady
         if let rawMode = UserDefaults.standard.string(forKey: "ios_multiSpeakerMode"),
            let mode = MultiSpeakerMode(rawValue: rawMode) {
             self.multiSpeakerMode = mode
@@ -220,6 +310,13 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         ttsEngine.multiSpeakerMode = .sequential
 
         reloadVoices()
+        if let rawPreset = UserDefaults.standard.string(forKey: "ios_enginePreset"),
+           let preset = VoiceEnginePreset(rawValue: rawPreset) {
+            self.enginePreset = preset
+        } else {
+            self.enginePreset = useGemini ? .gemini : .system
+        }
+        applyEnginePreset(self.enginePreset, haptic: false)
         syncTTSSettings()
         setupLifecycleObservers()
         startLocalReceiver()
@@ -293,11 +390,151 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             }
         }
         availableVoices = list
-        let firstMale = list.first(where: { $0.gender == "Мужской" })?.id ?? list.first?.id ?? ""
-        let firstFemale = list.first(where: { $0.gender == "Женский" })?.id ?? list.first?.id ?? ""
-        if maleVoiceID.isEmpty { maleVoiceID = firstMale }
-        if femaleVoiceID.isEmpty { femaleVoiceID = firstFemale }
-        if narratorVoiceID.isEmpty { narratorVoiceID = firstMale }
+
+        let supportedEngines: Set<String> = ["Edge", "Kokoro", "Gemini", "macOS", "iOS"]
+        let fallbackVoices = list
+        var femaleOpts = ttsEngine.getFemaleVoiceOptions().filter { supportedEngines.contains($0.engine) }
+        var maleOpts = ttsEngine.getMaleVoiceOptions().filter { supportedEngines.contains($0.engine) }
+        var narratorOpts = ttsEngine.getNarratorVoiceOptions().filter { supportedEngines.contains($0.engine) }
+
+        if !femaleOpts.contains(where: { $0.engine != "Gemini" }) {
+            femaleOpts.append(contentsOf: fallbackVoices)
+        }
+        if !maleOpts.contains(where: { $0.engine != "Gemini" }) {
+            maleOpts.append(contentsOf: fallbackVoices)
+        }
+        if !narratorOpts.contains(where: { $0.engine != "Gemini" }) {
+            narratorOpts.append(contentsOf: fallbackVoices)
+        }
+
+        femaleVoiceOptions = femaleOpts
+        maleVoiceOptions = maleOpts
+        narratorVoiceOptions = narratorOpts
+
+        if useGemini {
+            ensureGeminiVoiceIDs()
+        } else {
+            ensureSystemVoiceIDs()
+        }
+    }
+
+    private func isSystemVoiceID(_ id: String) -> Bool {
+        !id.isEmpty && !id.hasPrefix("gemini:") && !id.hasPrefix("edge:") && !id.hasPrefix("kokoro:")
+    }
+
+    private func ensureSystemVoiceIDs() {
+        let sysMale = maleVoiceOptions.first(where: { isSystemVoiceID($0.id) && $0.gender == "Мужской" })?.id
+            ?? maleVoiceOptions.first(where: { isSystemVoiceID($0.id) })?.id
+            ?? availableVoices.first?.id ?? ""
+        let sysFemale = femaleVoiceOptions.first(where: { isSystemVoiceID($0.id) && $0.gender == "Женский" })?.id
+            ?? femaleVoiceOptions.first(where: { isSystemVoiceID($0.id) })?.id
+            ?? availableVoices.first?.id ?? ""
+
+        if !isSystemVoiceID(maleVoiceID) {
+            let saved = UserDefaults.standard.string(forKey: "ios_lastSystemMaleVoiceID") ?? ""
+            maleVoiceID = isSystemVoiceID(saved) ? saved : sysMale
+        }
+        if !isSystemVoiceID(femaleVoiceID) {
+            let saved = UserDefaults.standard.string(forKey: "ios_lastSystemFemaleVoiceID") ?? ""
+            femaleVoiceID = isSystemVoiceID(saved) ? saved : sysFemale
+        }
+        if !isSystemVoiceID(narratorVoiceID) {
+            let saved = UserDefaults.standard.string(forKey: "ios_lastSystemNarratorVoiceID") ?? ""
+            narratorVoiceID = isSystemVoiceID(saved) ? saved : sysMale
+        }
+    }
+
+    private func ensureGeminiVoiceIDs() {
+        if !femaleVoiceID.hasPrefix("gemini:") {
+            let saved = UserDefaults.standard.string(forKey: "ios_lastGeminiFemaleVoiceID") ?? ""
+            femaleVoiceID = saved.hasPrefix("gemini:") ? saved : "gemini:Kore"
+        }
+        if !maleVoiceID.hasPrefix("gemini:") {
+            let saved = UserDefaults.standard.string(forKey: "ios_lastGeminiMaleVoiceID") ?? ""
+            maleVoiceID = saved.hasPrefix("gemini:") ? saved : "gemini:Puck"
+        }
+        if !narratorVoiceID.hasPrefix("gemini:") {
+            let saved = UserDefaults.standard.string(forKey: "ios_lastGeminiNarratorVoiceID") ?? ""
+            narratorVoiceID = saved.hasPrefix("gemini:") ? saved : "gemini:Charon"
+        }
+    }
+
+    private func ensureEdgeVoiceIDs() {
+        femaleVoiceID = "edge:svetlana"
+        maleVoiceID = "edge:dmitry"
+        narratorVoiceID = "edge:dmitry"
+    }
+
+    private func ensureKokoroVoiceIDs() {
+        if !femaleVoiceID.hasPrefix("kokoro:") { femaleVoiceID = "kokoro:sveta" }
+        if !maleVoiceID.hasPrefix("kokoro:") { maleVoiceID = "kokoro:dima" }
+        if !narratorVoiceID.hasPrefix("kokoro:") { narratorVoiceID = "kokoro:dima" }
+    }
+
+    public func applyEnginePreset(_ preset: VoiceEnginePreset, haptic: Bool = true) {
+        enginePreset = preset
+        UserDefaults.standard.set(preset.rawValue, forKey: "ios_enginePreset")
+        switch preset {
+        case .system:
+            useGemini = false
+            ensureSystemVoiceIDs()
+        case .edge:
+            useGemini = false
+            ensureEdgeVoiceIDs()
+        case .kokoro:
+            useGemini = false
+            ensureKokoroVoiceIDs()
+        case .gemini:
+            useGemini = true
+            ensureGeminiVoiceIDs()
+        }
+        if haptic {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        syncTTSSettings()
+    }
+
+    public func downloadKokoroModel() {
+        guard !isDownloadingKokoro else { return }
+        isDownloadingKokoro = true
+        kokoroDownloadProgress = 0.0
+        kokoroStatusMessage = "Начинаю загрузку..."
+        let mURL = kokoroModelURL
+        let tURL = kokoroTokensURL
+        let vURL = kokoroVoicesURL
+        Task {
+            do {
+                try await KokoroLocalEngine.shared.downloadFiles(
+                    modelURLString: mURL,
+                    tokensURLString: tURL,
+                    voicesURLString: vURL
+                ) { progress, message in
+                    Task { @MainActor in
+                        self.kokoroDownloadProgress = progress
+                        self.kokoroStatusMessage = message
+                    }
+                }
+                await MainActor.run {
+                    self.isDownloadingKokoro = false
+                    self.isKokoroModelReady = KokoroLocalEngine.shared.isModelReady
+                    let sizeMB = String(format: "%.1f", KokoroLocalEngine.shared.downloadedSizeMB)
+                    self.kokoroStatusMessage = "✅ Модель загружена (\(sizeMB) МБ)"
+                }
+            } catch {
+                await MainActor.run {
+                    self.isDownloadingKokoro = false
+                    self.isKokoroModelReady = KokoroLocalEngine.shared.isModelReady
+                    self.kokoroStatusMessage = "❌ \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    public func deleteKokoroModel() {
+        KokoroLocalEngine.shared.deleteModelFiles()
+        isKokoroModelReady = false
+        kokoroDownloadProgress = 0.0
+        kokoroStatusMessage = "Модель удалена"
     }
 
     public func syncTTSSettings() {
@@ -309,18 +546,39 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         ttsEngine.profanityFilterLevel = profanityFilterLevel
         ttsEngine.aiRephraseEnabled = aiRephraseEnabled
         ttsEngine.aiRephraseStrength = aiRephraseStrength
+        ttsEngine.edgeRatePercent = edgeRatePercent
+        ttsEngine.edgePitchHz = edgePitchHz
         ttsEngine.maleSpeed = speechRate
         ttsEngine.femaleSpeed = speechRate
         ttsEngine.narratorSpeed = speechRate
 
-        if useGemini && !ttsEngine.geminiApiKey.isEmpty {
-            ttsEngine.maleVoiceID = "gemini:Charon"
-            ttsEngine.femaleVoiceID = "gemini:Kore"
-            ttsEngine.narratorVoiceID = "gemini:Puck"
-        } else {
-            ttsEngine.maleVoiceID = maleVoiceID
-            ttsEngine.femaleVoiceID = femaleVoiceID
-            ttsEngine.narratorVoiceID = narratorVoiceID
+        switch enginePreset {
+        case .edge:
+            ttsEngine.femaleVoiceID = femaleVoiceID.hasPrefix("edge:") ? femaleVoiceID : "edge:svetlana"
+            ttsEngine.maleVoiceID = maleVoiceID.hasPrefix("edge:") ? maleVoiceID : "edge:dmitry"
+            ttsEngine.narratorVoiceID = narratorVoiceID.hasPrefix("edge:") ? narratorVoiceID : "edge:dmitry"
+        case .kokoro:
+            ttsEngine.femaleVoiceID = femaleVoiceID.hasPrefix("kokoro:") ? femaleVoiceID : "kokoro:sveta"
+            ttsEngine.maleVoiceID = maleVoiceID.hasPrefix("kokoro:") ? maleVoiceID : "kokoro:dima"
+            ttsEngine.narratorVoiceID = narratorVoiceID.hasPrefix("kokoro:") ? narratorVoiceID : "kokoro:dima"
+        case .gemini:
+            if !ttsEngine.geminiApiKey.isEmpty {
+                ttsEngine.maleVoiceID = maleVoiceID.hasPrefix("gemini:") ? maleVoiceID : "gemini:Puck"
+                ttsEngine.femaleVoiceID = femaleVoiceID.hasPrefix("gemini:") ? femaleVoiceID : "gemini:Kore"
+                ttsEngine.narratorVoiceID = narratorVoiceID.hasPrefix("gemini:") ? narratorVoiceID : "gemini:Charon"
+            } else {
+                let fallbackMale = maleVoiceOptions.first(where: { $0.engine == "macOS" || $0.engine == "iOS" })?.id ?? availableVoices.first?.id ?? ""
+                let fallbackFemale = femaleVoiceOptions.first(where: { $0.engine == "macOS" || $0.engine == "iOS" })?.id ?? availableVoices.first?.id ?? ""
+                ttsEngine.maleVoiceID = fallbackMale
+                ttsEngine.femaleVoiceID = fallbackFemale
+                ttsEngine.narratorVoiceID = fallbackMale
+            }
+        case .system:
+            let fallbackMale = maleVoiceOptions.first(where: { $0.engine == "macOS" || $0.engine == "iOS" })?.id ?? availableVoices.first?.id ?? ""
+            let fallbackFemale = femaleVoiceOptions.first(where: { $0.engine == "macOS" || $0.engine == "iOS" })?.id ?? availableVoices.first?.id ?? ""
+            ttsEngine.maleVoiceID = (maleVoiceID.hasPrefix("gemini:") || maleVoiceID.hasPrefix("edge:") || maleVoiceID.hasPrefix("kokoro:")) ? fallbackMale : maleVoiceID
+            ttsEngine.femaleVoiceID = (femaleVoiceID.hasPrefix("gemini:") || femaleVoiceID.hasPrefix("edge:") || femaleVoiceID.hasPrefix("kokoro:")) ? fallbackFemale : femaleVoiceID
+            ttsEngine.narratorVoiceID = (narratorVoiceID.hasPrefix("gemini:") || narratorVoiceID.hasPrefix("edge:") || narratorVoiceID.hasPrefix("kokoro:")) ? fallbackMale : narratorVoiceID
         }
     }
 
@@ -379,9 +637,42 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         return data
     }
 
-    public func speakTestPhrase() {
+    public func testVoice(role: TTSEngine.RoleType) {
+        let kind: VoiceTestKind
+        switch role {
+        case .female: kind = .female
+        case .male: kind = .male
+        case .narrator: kind = .narrator
+        }
+
+        if isSpeaking && activeTestKind == kind {
+            stopSpeaking()
+            return
+        }
+
+        stopFeedbackTask?.cancel()
+        stopJustPressed = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         activateBackgroundAudioSession()
         syncTTSSettings()
+        activeTestKind = kind
+        isSpeaking = true
+        ttsEngine.testRole(role)
+    }
+
+    public func speakTestPhrase() {
+        if isSpeaking && activeTestKind == .dialogue {
+            stopSpeaking()
+            return
+        }
+
+        stopFeedbackTask?.cancel()
+        stopJustPressed = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        activateBackgroundAudioSession()
+        syncTTSSettings()
+        activeTestKind = .dialogue
+        isSpeaking = true
         let testDialogue = [
             SubtitleRole.femaleDialogue(speaker: "Лусия", text: "Привет! Женский голос работает."),
             SubtitleRole.maleDialogue(speaker: "Джейсон", text: "Отлично, мужской голос тоже на связи.")
@@ -390,8 +681,20 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     }
 
     public func stopSpeaking() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         ttsEngine.stop()
+        isSpeaking = false
+        activeTestKind = nil
+        speechQueueCount = 0
+        stopJustPressed = true
         statusMessage = "Озвучка остановлена"
+
+        stopFeedbackTask?.cancel()
+        stopFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            self?.stopJustPressed = false
+        }
     }
 
     public func testGeminiConnection() {
@@ -619,20 +922,39 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     // MARK: - TTSEngineDelegate
     nonisolated public func ttsEngineDidStartSpeaking(text: String, role: SubtitleRole) {
         Task { @MainActor in
+            self.isSpeaking = true
+            self.stopJustPressed = false
             self.statusMessage = "Озвучиваю: \(text.prefix(40))..."
         }
     }
 
     nonisolated public func ttsEngineDidFinishSpeaking(text: String) {
         Task { @MainActor in
-            self.statusMessage = "Ожидаю субтитры..."
+            if self.speechQueueCount == 0 {
+                self.isSpeaking = false
+                self.activeTestKind = nil
+                self.statusMessage = "Ожидаю субтитры..."
+            }
         }
     }
 
-    nonisolated public func ttsEngineQueueDidChange(count: Int) {}
+    nonisolated public func ttsEngineQueueDidChange(count: Int) {
+        Task { @MainActor in
+            self.speechQueueCount = count
+            if count == 0 {
+                self.isSpeaking = false
+                self.activeTestKind = nil
+            } else {
+                self.isSpeaking = true
+                self.stopJustPressed = false
+            }
+        }
+    }
 
     nonisolated public func ttsEngineDidEncounterError(_ message: String) {
         Task { @MainActor in
+            self.isSpeaking = false
+            self.activeTestKind = nil
             self.statusMessage = message
         }
     }

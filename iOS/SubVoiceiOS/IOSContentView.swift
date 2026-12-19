@@ -207,8 +207,8 @@ struct IOSContentView: View {
                     }
 
                     Toggle("Использовать Gemini TTS (облако)", isOn: $coordinator.useGemini)
-                    if coordinator.useGemini {
-                        SecureField("Gemini API Key", text: $coordinator.geminiApiKey)
+                    if coordinator.useGemini || coordinator.aiRephraseEnabled {
+                        SecureField("Gemini API Key (для TTS и перефразирования)", text: $coordinator.geminiApiKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }

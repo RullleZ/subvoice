@@ -4,6 +4,25 @@ import Network
 import Combine
 import UIKit
 
+private final class BroadcastConnectionRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var connections: [ObjectIdentifier: NWConnection] = [:]
+
+    func add(_ conn: NWConnection) -> ObjectIdentifier {
+        let id = ObjectIdentifier(conn)
+        lock.withLock { connections[id] = conn }
+        return id
+    }
+
+    func remove(_ id: ObjectIdentifier) {
+        lock.withLock { _ = connections.removeValue(forKey: id) }
+    }
+
+    func all() -> [NWConnection] {
+        lock.withLock { Array(connections.values) }
+    }
+}
+
 @MainActor
 public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     @Published public var isListeningForBroadcast = false
@@ -95,8 +114,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     private var listener: NWListener?
     private let networkQueue = DispatchQueue(label: "subvoice.ios.broadcast.receiver")
     private let port: NWEndpoint.Port = 19876
-    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
-    private let connectionsLock = NSLock()
+    private let connectionRegistry = BroadcastConnectionRegistry()
     private var keepAlivePlayer: AVAudioPlayer?
     private var observers: [NSObjectProtocol] = []
 
@@ -353,26 +371,24 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
     public func pushConfigToBroadcastExtension() {
         guard let data = buildConfigPayloadData() else { return }
-        let conns = connectionsLock.withLock { Array(activeConnections.values) }
-        for conn in conns {
+        for conn in connectionRegistry.all() {
             conn.send(content: data, completion: .contentProcessed { _ in })
         }
     }
 
     nonisolated private func handleConnection(_ connection: NWConnection) {
-        let id = ObjectIdentifier(connection)
-        connectionsLock.withLock {
-            activeConnections[id] = connection
-        }
+        let registry = connectionRegistry
+        let id = registry.add(connection)
         connection.stateUpdateHandler = { [weak self] state in
-            if case .ready = state {
+            switch state {
+            case .ready:
                 Task { @MainActor in
                     self?.pushConfigToBroadcastExtension()
                 }
-            } else if case .failed = state {
-                self?.connectionsLock.withLock { _ = self?.activeConnections.removeValue(forKey: id) }
-            } else if case .cancelled = state {
-                self?.connectionsLock.withLock { _ = self?.activeConnections.removeValue(forKey: id) }
+            case .failed, .cancelled:
+                registry.remove(id)
+            default:
+                break
             }
         }
         connection.start(queue: networkQueue)

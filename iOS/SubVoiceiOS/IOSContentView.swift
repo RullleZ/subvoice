@@ -54,6 +54,7 @@ struct IOSContentView: View {
 
                 Section("Зона субтитров и фильтр HUD") {
                     Toggle("Только русские субтитры", isOn: $coordinator.cyrillicOnly)
+                    Toggle("Только диалоги (имя / статус с двоеточием)", isOn: $coordinator.requireSpeakerColon)
 
                     // Visual game screen preview matching real screenshot aspect ratio (no cropping!)
                     let previewImage = coordinator.roiBackgroundImageData.flatMap { UIImage(data: $0) }

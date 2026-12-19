@@ -180,6 +180,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             pushConfigToBroadcastExtension()
         }
     }
+    @Published public var requireSpeakerColon: Bool = true {
+        didSet {
+            UserDefaults.standard.set(requireSpeakerColon, forKey: "ios_requireSpeakerColon")
+            subtitleParser.requireSpeakerColon = requireSpeakerColon
+        }
+    }
     @Published public var roiBottomOffset: Double = 0.03 {
         didSet {
             UserDefaults.standard.set(roiBottomOffset, forKey: "ios_roiBottomOffset")
@@ -268,6 +274,10 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         if UserDefaults.standard.object(forKey: "ios_cyrillicOnly") != nil {
             self.cyrillicOnly = UserDefaults.standard.bool(forKey: "ios_cyrillicOnly")
         }
+        if UserDefaults.standard.object(forKey: "ios_requireSpeakerColon") != nil {
+            self.requireSpeakerColon = UserDefaults.standard.bool(forKey: "ios_requireSpeakerColon")
+        }
+        self.subtitleParser.requireSpeakerColon = self.requireSpeakerColon
         if UserDefaults.standard.object(forKey: "ios_roiBottomOffset") != nil {
             self.roiBottomOffset = UserDefaults.standard.double(forKey: "ios_roiBottomOffset")
         }
@@ -813,10 +823,15 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         let cleaned = SpeechCleaner.cleanForSpeech(rawText)
         guard !cleaned.isEmpty else { return }
 
+        subtitleParser.requireSpeakerColon = requireSpeakerColon
         let parsedRoles = subtitleParser.parseMultiLine(rawText: rawText)
-        let roles: [SubtitleRole] = parsedRoles.isEmpty
-            ? [.actionHint(text: cleaned)]
-            : parsedRoles
+        let roles: [SubtitleRole]
+        if parsedRoles.isEmpty {
+            guard !requireSpeakerColon else { return }
+            roles = [.actionHint(text: cleaned)]
+        } else {
+            roles = parsedRoles
+        }
 
         var freshSubtitles: [StabilizedSubtitle] = []
         for role in roles {

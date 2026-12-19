@@ -211,17 +211,47 @@ struct IOSContentView: View {
                         SecureField("Gemini API Key (для TTS и перефразирования)", text: $coordinator.geminiApiKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+
+                        Button {
+                            coordinator.testGeminiConnection()
+                        } label: {
+                            HStack {
+                                if coordinator.isTestingGemini {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: "network")
+                                }
+                                Text(coordinator.isTestingGemini ? "Проверка..." : "Проверить ключ Gemini")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(coordinator.isTestingGemini)
+
+                        if !coordinator.geminiTestStatus.isEmpty {
+                            Text(coordinator.geminiTestStatus)
+                                .font(.caption)
+                                .foregroundStyle(coordinator.geminiTestStatus.hasPrefix("✅") ? .green : .orange)
+                        }
                     }
 
-                    HStack {
-                        Button("Тест голоса") {
-                            coordinator.speakTestPhrase()
-                        }
-                        Spacer()
-                        Button("Стоп", role: .destructive) {
-                            coordinator.stopSpeaking()
-                        }
+                    // Separate bordered buttons avoid SwiftUI Form's merged HStack tap bug
+                    Button {
+                        coordinator.speakTestPhrase()
+                    } label: {
+                        Label("Тест голоса (Муж + Жен)", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.borderedProminent)
+
+                    Button(role: .destructive) {
+                        coordinator.stopSpeaking()
+                    } label: {
+                        Label("Стоп", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
                 }
 
                 Section("Очередь и режимы озвучки") {

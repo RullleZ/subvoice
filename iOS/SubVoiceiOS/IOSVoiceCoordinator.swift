@@ -52,6 +52,8 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
+    @Published public var geminiTestStatus: String = ""
+    @Published public var isTestingGemini: Bool = false
     @Published public var maleVoiceID: String = "" {
         didSet {
             UserDefaults.standard.set(maleVoiceID, forKey: "ios_maleVoiceID")
@@ -390,6 +392,58 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     public func stopSpeaking() {
         ttsEngine.stop()
         statusMessage = "Озвучка остановлена"
+    }
+
+    public func testGeminiConnection() {
+        let key = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            geminiTestStatus = "❌ Сначала введи Gemini API Key"
+            return
+        }
+        guard !isTestingGemini else { return }
+
+        isTestingGemini = true
+        geminiTestStatus = "Проверяю подключение к Gemini..."
+
+        var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models")
+        components?.queryItems = [URLQueryItem(name: "key", value: key)]
+        guard let url = components?.url else {
+            isTestingGemini = false
+            geminiTestStatus = "❌ Некорректный URL"
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8.0
+
+        Task {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                await MainActor.run {
+                    self.isTestingGemini = false
+                    if code == 200 {
+                        let count: Int
+                        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           let models = json["models"] as? [Any] {
+                            count = models.count
+                        } else {
+                            count = 0
+                        }
+                        self.geminiTestStatus = "✅ Подключено! Ключ рабочий (доступно моделей: \(count))"
+                    } else if code == 400 || code == 403 {
+                        self.geminiTestStatus = "❌ Ошибка HTTP \(code): неверный ключ или регион заблокирован (попробуй VPN)"
+                    } else {
+                        self.geminiTestStatus = "❌ Ошибка HTTP \(code)"
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.isTestingGemini = false
+                    self.geminiTestStatus = "❌ Нет связи с Gemini: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     public func startLocalReceiver() {

@@ -276,10 +276,24 @@ struct IOSContentView: View {
                         Slider(value: $coordinator.speechRate, in: 0.7...1.5, step: 0.05)
                     }
 
+                    if !coordinator.lastTTSError.isEmpty {
+                        Text(coordinator.lastTTSError)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+
                     if coordinator.useGemini || coordinator.enginePreset == .gemini || coordinator.aiRephraseEnabled {
                         SecureField("Gemini API Key (для TTS и перефразирования)", text: $coordinator.geminiApiKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+
+                        Picker("Модель Gemini TTS", selection: $coordinator.geminiModel) {
+                            Text("gemini-3.8-flash-lite-tts (Быстрый)").tag("gemini-3.8-flash-lite-tts")
+                            Text("gemini-3.8-live (LiveDub WS)").tag("gemini-3.8-live")
+                            Text("gemini-3.8-flash-tts (Флагман)").tag("gemini-3.8-flash-tts")
+                            Text("gemini-3.1-flash-tts-preview").tag("gemini-3.1-flash-tts-preview")
+                            Text("gemini-2.5-flash-preview-tts").tag("gemini-2.5-flash-preview-tts")
+                        }
 
                         Button {
                             coordinator.testGeminiConnection()

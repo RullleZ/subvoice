@@ -75,8 +75,15 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
+    @Published public var geminiModel: String = "gemini-3.8-flash-lite-tts" {
+        didSet {
+            UserDefaults.standard.set(geminiModel, forKey: "ios_geminiModel")
+            syncTTSSettings()
+        }
+    }
     @Published public var geminiTestStatus: String = ""
     @Published public var isTestingGemini: Bool = false
+    @Published public var lastTTSError: String = ""
     @Published public var isSpeaking: Bool = false
     @Published public var speechQueueCount: Int = 0
     @Published public var activeTestKind: VoiceTestKind? = nil
@@ -236,6 +243,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     public init() {
         self.useGemini = UserDefaults.standard.bool(forKey: "ios_useGemini")
         self.geminiApiKey = UserDefaults.standard.string(forKey: "ios_geminiApiKey") ?? ""
+        self.geminiModel = UserDefaults.standard.string(forKey: "ios_geminiModel") ?? "gemini-3.8-flash-lite-tts"
         self.maleVoiceID = UserDefaults.standard.string(forKey: "ios_maleVoiceID") ?? ""
         self.femaleVoiceID = UserDefaults.standard.string(forKey: "ios_femaleVoiceID") ?? ""
         self.narratorVoiceID = UserDefaults.standard.string(forKey: "ios_narratorVoiceID") ?? ""
@@ -478,6 +486,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
     public func syncTTSSettings() {
         ttsEngine.geminiApiKey = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        ttsEngine.geminiModel = geminiModel
         ttsEngine.useSileroNeuralTTS = false
         ttsEngine.multiSpeakerMode = multiSpeakerMode
         ttsEngine.stereoPanWidth = Float(stereoPanWidth)
@@ -587,6 +596,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
         stopFeedbackTask?.cancel()
         stopJustPressed = false
+        lastTTSError = ""
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         activateBackgroundAudioSession()
         syncTTSSettings()
@@ -621,6 +631,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         isSpeaking = false
         activeTestKind = nil
         speechQueueCount = 0
+        lastTTSError = ""
         stopJustPressed = true
         statusMessage = "Озвучка остановлена"
 
@@ -893,8 +904,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
     nonisolated public func ttsEngineDidEncounterError(_ message: String) {
         Task { @MainActor in
-            self.isSpeaking = false
-            self.activeTestKind = nil
+            self.lastTTSError = message
             self.statusMessage = message
         }
     }

@@ -400,7 +400,7 @@ public actor GeminiBridge {
             ],
             "generation_config": [
                 "speech_config": [
-                    ["voice": voice]
+                    ["voice": voice.lowercased()]
                 ]
             ],
             "stream": true
@@ -557,7 +557,7 @@ public actor GeminiBridge {
             "generation_config": [
                 "speech_config": [
                     [
-                        "voice": voice
+                        "voice": voice.lowercased()
                     ]
                 ]
             ]

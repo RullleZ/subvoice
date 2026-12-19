@@ -76,6 +76,42 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
+    @Published public var multiSpeakerMode: MultiSpeakerMode = .sequential {
+        didSet {
+            UserDefaults.standard.set(multiSpeakerMode.rawValue, forKey: "ios_multiSpeakerMode")
+            syncTTSSettings()
+        }
+    }
+    @Published public var stereoPanWidth: Double = 0.65 {
+        didSet {
+            UserDefaults.standard.set(stereoPanWidth, forKey: "ios_stereoPanWidth")
+            syncTTSSettings()
+        }
+    }
+    @Published public var softenProfanity: Bool = true {
+        didSet {
+            UserDefaults.standard.set(softenProfanity, forKey: "ios_softenProfanity")
+            syncTTSSettings()
+        }
+    }
+    @Published public var profanityFilterLevel: ProfanityFilterLevel = .standard {
+        didSet {
+            UserDefaults.standard.set(profanityFilterLevel.rawValue, forKey: "ios_profanityFilterLevel")
+            syncTTSSettings()
+        }
+    }
+    @Published public var aiRephraseEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(aiRephraseEnabled, forKey: "ios_aiRephraseEnabled")
+            syncTTSSettings()
+        }
+    }
+    @Published public var aiRephraseStrength: AIRephraseStrength = .light {
+        didSet {
+            UserDefaults.standard.set(aiRephraseStrength.rawValue, forKey: "ios_aiRephraseStrength")
+            syncTTSSettings()
+        }
+    }
     @Published public var cyrillicOnly: Bool = true {
         didSet {
             UserDefaults.standard.set(cyrillicOnly, forKey: "ios_cyrillicOnly")
@@ -132,6 +168,27 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         self.narratorVoiceID = UserDefaults.standard.string(forKey: "ios_narratorVoiceID") ?? ""
         let savedRate = UserDefaults.standard.float(forKey: "ios_speechRate")
         self.speechRate = savedRate > 0 ? savedRate : 1.05
+        if let rawMode = UserDefaults.standard.string(forKey: "ios_multiSpeakerMode"),
+           let mode = MultiSpeakerMode(rawValue: rawMode) {
+            self.multiSpeakerMode = mode
+        }
+        if UserDefaults.standard.object(forKey: "ios_stereoPanWidth") != nil {
+            self.stereoPanWidth = UserDefaults.standard.double(forKey: "ios_stereoPanWidth")
+        }
+        if UserDefaults.standard.object(forKey: "ios_softenProfanity") != nil {
+            self.softenProfanity = UserDefaults.standard.bool(forKey: "ios_softenProfanity")
+        }
+        if let rawLevel = UserDefaults.standard.string(forKey: "ios_profanityFilterLevel"),
+           let level = ProfanityFilterLevel(rawValue: rawLevel) {
+            self.profanityFilterLevel = level
+        }
+        if UserDefaults.standard.object(forKey: "ios_aiRephraseEnabled") != nil {
+            self.aiRephraseEnabled = UserDefaults.standard.bool(forKey: "ios_aiRephraseEnabled")
+        }
+        if let rawStrength = UserDefaults.standard.string(forKey: "ios_aiRephraseStrength"),
+           let strength = AIRephraseStrength(rawValue: rawStrength) {
+            self.aiRephraseStrength = strength
+        }
         if UserDefaults.standard.object(forKey: "ios_keepAliveEnabled") != nil {
             self.keepAliveEnabled = UserDefaults.standard.bool(forKey: "ios_keepAliveEnabled")
         }
@@ -244,6 +301,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     public func syncTTSSettings() {
         ttsEngine.geminiApiKey = geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         ttsEngine.useSileroNeuralTTS = false
+        ttsEngine.multiSpeakerMode = multiSpeakerMode
+        ttsEngine.stereoPanWidth = Float(stereoPanWidth)
+        ttsEngine.softenProfanity = softenProfanity
+        ttsEngine.profanityFilterLevel = profanityFilterLevel
+        ttsEngine.aiRephraseEnabled = aiRephraseEnabled
+        ttsEngine.aiRephraseStrength = aiRephraseStrength
         ttsEngine.maleSpeed = speechRate
         ttsEngine.femaleSpeed = speechRate
         ttsEngine.narratorSpeed = speechRate

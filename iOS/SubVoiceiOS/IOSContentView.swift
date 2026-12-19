@@ -224,6 +224,50 @@ struct IOSContentView: View {
                     }
                 }
 
+                Section("Очередь и режимы озвучки") {
+                    Picker("Режим дикторов", selection: $coordinator.multiSpeakerMode) {
+                        ForEach(MultiSpeakerMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    Text(coordinator.multiSpeakerMode.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if coordinator.multiSpeakerMode == .stereoPan {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Ширина стерео: \(Int(coordinator.stereoPanWidth * 100))%")
+                                .font(.caption)
+                            Slider(value: $coordinator.stereoPanWidth, in: 0.2...1.0, step: 0.05)
+                        }
+                    }
+                }
+
+                Section("Фильтр мата и перефразирование") {
+                    Toggle("Смягчать мат", isOn: $coordinator.softenProfanity)
+                    if coordinator.softenProfanity {
+                        Picker("Сила фильтрации", selection: $coordinator.profanityFilterLevel) {
+                            ForEach(ProfanityFilterLevel.allCases) { level in
+                                Text(level.displayName).tag(level)
+                            }
+                        }
+                    }
+
+                    Toggle("AI-перефразирование (Gemini)", isOn: $coordinator.aiRephraseEnabled)
+                    if coordinator.aiRephraseEnabled {
+                        Picker("Сила перефразирования", selection: $coordinator.aiRephraseStrength) {
+                            ForEach(AIRephraseStrength.allCases) { strength in
+                                Text(strength.displayName).tag(strength)
+                            }
+                        }
+                        if coordinator.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Для перефразирования укажи Gemini API Key выше.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+
                 Section("Последние субтитры") {
                     if coordinator.recentLines.isEmpty {
                         Text("Пока нет распознанных реплик")

@@ -4,12 +4,25 @@ import Vision
 import Network
 import ImageIO
 
+private struct OCRConfigPayload: Decodable {
+    let x: Double
+    let y: Double
+    let w: Double
+    let h: Double
+    let cyrillicOnly: Bool
+}
+
 final class SampleHandler: RPBroadcastSampleHandler {
     private var lastOCRTime: TimeInterval = 0
     private let minOCRInterval: TimeInterval = 0.35
     private var isProcessingFrame = false
     private var lastSentText: String = ""
     private var flip180ByRawOrientation: [UInt32: Bool] = [:]
+
+    // Default: narrow bottom-center subtitle strip (avoids corner HUD/buttons)
+    private var roiRect = CGRect(x: 0.15, y: 0.03, width: 0.70, height: 0.20)
+    private var cyrillicOnly: Bool = true
+    private let configLock = NSLock()
 
     private let ocrQueue = DispatchQueue(label: "subvoice.broadcast.ocr", qos: .userInitiated)
     private let networkQueue = DispatchQueue(label: "subvoice.broadcast.network")
@@ -70,13 +83,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private func performOCR(on pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> (text: String, avgConfidence: Float)? {
+    private func performOCR(on pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation, roi: CGRect) -> (text: String, avgConfidence: Float)? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ru-RU", "en-US"]
         request.usesLanguageCorrection = true
-        // Vision ROI uses bottom-left origin: scan bottom subtitle strip to save memory & CPU
-        request.regionOfInterest = CGRect(x: 0.05, y: 0.03, width: 0.90, height: 0.35)
+        request.regionOfInterest = roi
 
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
         do {
@@ -85,7 +97,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             var texts: [String] = []
             var totalConf: Float = 0
             for obs in observations {
-                if let top = obs.topCandidates(1).first, top.confidence >= 0.45 {
+                if let top = obs.topCandidates(1).first, top.confidence >= 0.48 {
                     texts.append(top.string)
                     totalConf += top.confidence
                 }
@@ -100,16 +112,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func recognizeSubtitles(in pixelBuffer: CVPixelBuffer, rawOrientation: UInt32) {
+        let (roi, requireCyrillic) = configLock.withLock { (roiRect, cyrillicOnly) }
         let base = CGImagePropertyOrientation(rawValue: rawOrientation) ?? .up
         let knownFlip = flip180ByRawOrientation[rawOrientation]
         let primaryOrientation = (knownFlip == true) ? flipped180(base) : base
 
-        var best = performOCR(on: pixelBuffer, orientation: primaryOrientation)
+        var best = performOCR(on: pixelBuffer, orientation: primaryOrientation, roi: roi)
 
-        // If orientation hasn't been calibrated yet and confidence is low, test 180-degree flip
         if knownFlip == nil, (best == nil || best!.avgConfidence < 0.70) {
             let altOrientation = flipped180(base)
-            if let alt = performOCR(on: pixelBuffer, orientation: altOrientation),
+            if let alt = performOCR(on: pixelBuffer, orientation: altOrientation, roi: roi),
                alt.avgConfidence > (best?.avgConfidence ?? 0) + 0.12 {
                 flip180ByRawOrientation[rawOrientation] = true
                 best = alt
@@ -118,19 +130,40 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
         }
 
-        guard let result = best, result.avgConfidence >= 0.48 else { return }
-        // Require at least 2 letter characters to avoid random UI punctuation noise
-        let letterCount = result.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
-        guard letterCount >= 2, result.text != lastSentText else { return }
+        guard let result = best, result.avgConfidence >= 0.50 else { return }
+        guard isLikelySubtitle(result.text, requireCyrillic: requireCyrillic) else { return }
+        guard result.text != lastSentText else { return }
 
         lastSentText = result.text
         sendTextToMainApp(result.text)
+    }
+
+    private func isLikelySubtitle(_ text: String, requireCyrillic: Bool) -> Bool {
+        var letterCount = 0
+        var cyrillicCount = 0
+        var digitCount = 0
+        for scalar in text.unicodeScalars {
+            if CharacterSet.letters.contains(scalar) {
+                letterCount += 1
+                if (0x0400...0x04FF).contains(scalar.value) {
+                    cyrillicCount += 1
+                }
+            } else if CharacterSet.decimalDigits.contains(scalar) {
+                digitCount += 1
+            }
+        }
+        if letterCount < 3 { return false }
+        if digitCount > letterCount { return false }
+        if requireCyrillic && cyrillicCount < 2 { return false }
+        return true
     }
 
     private func connectToMainApp() {
         let conn = NWConnection(host: "127.0.0.1", port: 19876, using: .tcp)
         conn.stateUpdateHandler = { [weak self] state in
             switch state {
+            case .ready:
+                self?.receiveConfigLoop(on: conn, buffer: Data())
             case .failed, .cancelled:
                 self?.connection = nil
             default:
@@ -139,6 +172,35 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         conn.start(queue: networkQueue)
         self.connection = conn
+    }
+
+    private func receiveConfigLoop(on conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var current = buffer
+            if let data {
+                current.append(data)
+            }
+            while let newlineIndex = current.firstIndex(of: 0x0A) {
+                let lineData = current.subdata(in: 0..<newlineIndex)
+                current.removeSubrange(0...newlineIndex)
+                if let cfg = try? JSONDecoder().decode(OCRConfigPayload.self, from: lineData) {
+                    let clamped = CGRect(
+                        x: max(0.0, min(0.85, cfg.x)),
+                        y: max(0.0, min(0.85, cfg.y)),
+                        width: max(0.10, min(1.0 - cfg.x, cfg.w)),
+                        height: max(0.06, min(1.0 - cfg.y, cfg.h))
+                    )
+                    self.configLock.withLock {
+                        self.roiRect = clamped
+                        self.cyrillicOnly = cfg.cyrillicOnly
+                    }
+                }
+            }
+            if !isComplete && error == nil {
+                self.receiveConfigLoop(on: conn, buffer: current)
+            }
+        }
     }
 
     private func sendTextToMainApp(_ text: String) {

@@ -50,6 +50,39 @@ struct IOSContentView: View {
                     Toggle("Фоновый режим для игр (Keep-Alive)", isOn: $coordinator.keepAliveEnabled)
                 }
 
+                Section("Зона субтитров и фильтр HUD") {
+                    Toggle("Только русские субтитры", isOn: $coordinator.cyrillicOnly)
+
+                    HStack(spacing: 8) {
+                        Button("Стандарт") {
+                            coordinator.applyROIPreset(bottom: 0.03, height: 0.20, width: 0.70)
+                        }
+                        .buttonStyle(.bordered)
+                        Button("Узкая") {
+                            coordinator.applyROIPreset(bottom: 0.04, height: 0.14, width: 0.60)
+                        }
+                        .buttonStyle(.bordered)
+                        Button("Весь экран") {
+                            coordinator.applyROIPreset(bottom: 0.0, height: 1.0, width: 1.0)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Отступ снизу: \(Int(coordinator.roiBottomOffset * 100))%")
+                            .font(.caption)
+                        Slider(value: $coordinator.roiBottomOffset, in: 0.0...0.60, step: 0.02)
+
+                        Text("Высота зоны: \(Int(coordinator.roiHeight * 100))%")
+                            .font(.caption)
+                        Slider(value: $coordinator.roiHeight, in: 0.08...1.0, step: 0.02)
+
+                        Text("Ширина по центру: \(Int(coordinator.roiWidth * 100))%")
+                            .font(.caption)
+                        Slider(value: $coordinator.roiWidth, in: 0.30...1.0, step: 0.05)
+                    }
+                }
+
                 Section("Озвучка (Автономно / Gemini)") {
                     Picker("Голос Apple (оффлайн)", selection: $coordinator.selectedVoiceID) {
                         ForEach(coordinator.availableVoices) { voice in

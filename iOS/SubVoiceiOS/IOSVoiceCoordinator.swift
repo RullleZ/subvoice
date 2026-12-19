@@ -45,6 +45,30 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
+    @Published public var cyrillicOnly: Bool = true {
+        didSet {
+            UserDefaults.standard.set(cyrillicOnly, forKey: "ios_cyrillicOnly")
+            pushConfigToBroadcastExtension()
+        }
+    }
+    @Published public var roiBottomOffset: Double = 0.03 {
+        didSet {
+            UserDefaults.standard.set(roiBottomOffset, forKey: "ios_roiBottomOffset")
+            pushConfigToBroadcastExtension()
+        }
+    }
+    @Published public var roiHeight: Double = 0.20 {
+        didSet {
+            UserDefaults.standard.set(roiHeight, forKey: "ios_roiHeight")
+            pushConfigToBroadcastExtension()
+        }
+    }
+    @Published public var roiWidth: Double = 0.70 {
+        didSet {
+            UserDefaults.standard.set(roiWidth, forKey: "ios_roiWidth")
+            pushConfigToBroadcastExtension()
+        }
+    }
     @Published public var availableVoices: [VoiceOption] = []
 
     public let ttsEngine = TTSEngine()
@@ -52,6 +76,8 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     private var listener: NWListener?
     private let networkQueue = DispatchQueue(label: "subvoice.ios.broadcast.receiver")
     private let port: NWEndpoint.Port = 19876
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private let connectionsLock = NSLock()
     private var keepAlivePlayer: AVAudioPlayer?
     private var observers: [NSObjectProtocol] = []
 
@@ -63,6 +89,18 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         self.speechRate = savedRate > 0 ? savedRate : 1.05
         if UserDefaults.standard.object(forKey: "ios_keepAliveEnabled") != nil {
             self.keepAliveEnabled = UserDefaults.standard.bool(forKey: "ios_keepAliveEnabled")
+        }
+        if UserDefaults.standard.object(forKey: "ios_cyrillicOnly") != nil {
+            self.cyrillicOnly = UserDefaults.standard.bool(forKey: "ios_cyrillicOnly")
+        }
+        if UserDefaults.standard.object(forKey: "ios_roiBottomOffset") != nil {
+            self.roiBottomOffset = UserDefaults.standard.double(forKey: "ios_roiBottomOffset")
+        }
+        if UserDefaults.standard.object(forKey: "ios_roiHeight") != nil {
+            self.roiHeight = UserDefaults.standard.double(forKey: "ios_roiHeight")
+        }
+        if UserDefaults.standard.object(forKey: "ios_roiWidth") != nil {
+            self.roiWidth = UserDefaults.standard.double(forKey: "ios_roiWidth")
         }
 
         ttsEngine.delegate = self
@@ -263,7 +301,50 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
     }
 
+    public func applyROIPreset(bottom: Double, height: Double, width: Double) {
+        roiBottomOffset = bottom
+        roiHeight = height
+        roiWidth = width
+    }
+
+    private func buildConfigPayloadData() -> Data? {
+        let x = max(0.0, (1.0 - roiWidth) / 2.0)
+        let dict: [String: Any] = [
+            "x": x,
+            "y": roiBottomOffset,
+            "w": roiWidth,
+            "h": roiHeight,
+            "cyrillicOnly": cyrillicOnly
+        ]
+        guard var data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
+        data.append(0x0A)
+        return data
+    }
+
+    public func pushConfigToBroadcastExtension() {
+        guard let data = buildConfigPayloadData() else { return }
+        let conns = connectionsLock.withLock { Array(activeConnections.values) }
+        for conn in conns {
+            conn.send(content: data, completion: .contentProcessed { _ in })
+        }
+    }
+
     nonisolated private func handleConnection(_ connection: NWConnection) {
+        let id = ObjectIdentifier(connection)
+        connectionsLock.withLock {
+            activeConnections[id] = connection
+        }
+        connection.stateUpdateHandler = { [weak self] state in
+            if case .ready = state {
+                Task { @MainActor in
+                    self?.pushConfigToBroadcastExtension()
+                }
+            } else if case .failed = state {
+                self?.connectionsLock.withLock { _ = self?.activeConnections.removeValue(forKey: id) }
+            } else if case .cancelled = state {
+                self?.connectionsLock.withLock { _ = self?.activeConnections.removeValue(forKey: id) }
+            }
+        }
         connection.start(queue: networkQueue)
         receiveNextChunk(on: connection, buffer: Data())
     }

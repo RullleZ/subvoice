@@ -3,6 +3,7 @@ import ReplayKit
 import Vision
 import Network
 import ImageIO
+import CoreImage
 
 private struct OCRConfigPayload: Decodable {
     let x: Double
@@ -86,13 +87,33 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func performOCR(on pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation, roi: CGRect) -> (text: String, avgConfidence: Float)? {
+        // Physically crop the frame AFTER orienting upright so Vision cannot read a single pixel outside ROI
+        let upright = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
+        let extent = upright.extent
+        guard extent.width > 1, extent.height > 1 else { return nil }
+
+        let safeX = max(0.0, min(0.95, roi.origin.x))
+        let safeY = max(0.0, min(0.95, roi.origin.y))
+        let safeW = max(0.05, min(1.0 - safeX, roi.size.width))
+        let safeH = max(0.05, min(1.0 - safeY, roi.size.height))
+
+        let cropRect = CGRect(
+            x: extent.minX + safeX * extent.width,
+            y: extent.minY + safeY * extent.height,
+            width: safeW * extent.width,
+            height: safeH * extent.height
+        ).integral.intersection(extent)
+        guard !cropRect.isEmpty else { return nil }
+
+        let cropped = upright.cropped(to: cropRect)
+            .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ru-RU", "en-US"]
         request.usesLanguageCorrection = true
-        request.regionOfInterest = roi
 
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
+        let handler = VNImageRequestHandler(ciImage: cropped, orientation: .up, options: [:])
         do {
             try handler.perform([request])
             guard let observations = request.results, !observations.isEmpty else { return nil }

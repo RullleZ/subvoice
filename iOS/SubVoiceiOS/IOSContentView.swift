@@ -55,25 +55,30 @@ struct IOSContentView: View {
                 Section("Зона субтитров и фильтр HUD") {
                     Toggle("Только русские субтитры", isOn: $coordinator.cyrillicOnly)
 
-                    // Visual 16:9 game screen preview with draggable subtitle ROI box
+                    // Visual game screen preview matching real screenshot aspect ratio (no cropping!)
+                    let previewImage = coordinator.roiBackgroundImageData.flatMap { UIImage(data: $0) }
+                    let previewAspect: CGFloat = {
+                        guard let img = previewImage, img.size.height > 0 else { return 16.0 / 9.0 }
+                        return max(0.4, min(2.6, img.size.width / img.size.height))
+                    }()
+
                     GeometryReader { geo in
                         let w = geo.size.width
                         let h = geo.size.height
                         let boxW = CGFloat(coordinator.roiWidth) * w
                         let boxH = CGFloat(coordinator.roiHeight) * h
                         let boxX = CGFloat(max(0.0, min(1.0 - coordinator.roiWidth, coordinator.roiLeftOffset))) * w
-                        // Vision Y=0 is at bottom; SwiftUI Y=0 is at top
+                        // Vision/CIImage Y=0 is at bottom; SwiftUI Y=0 is at top
                         let boxY = h - CGFloat(coordinator.roiBottomOffset + coordinator.roiHeight) * h
 
                         ZStack(alignment: .topLeading) {
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(Color.black.opacity(0.85))
                                 .overlay {
-                                    if let data = coordinator.roiBackgroundImageData,
-                                       let uiImage = UIImage(data: data) {
+                                    if let uiImage = previewImage {
                                         Image(uiImage: uiImage)
                                             .resizable()
-                                            .scaledToFill()
+                                            .scaledToFit()
                                             .opacity(coordinator.roiBackgroundOpacity)
                                     } else {
                                         Text("Экран игры (16:9) — перетащи рамку")
@@ -102,7 +107,7 @@ struct IOSContentView: View {
                                 )
                         }
                     }
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .aspectRatio(previewAspect, contentMode: .fit)
                     .padding(.vertical, 4)
 
                     HStack {

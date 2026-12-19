@@ -83,12 +83,29 @@ struct IOSContentView: View {
                     }
                 }
 
-                Section("Озвучка (Автономно / Gemini)") {
-                    Picker("Голос Apple (оффлайн)", selection: $coordinator.selectedVoiceID) {
+                Section("Озвучка (Мужской / Женский / Gemini)") {
+                    Picker("👨 Мужской голос (оффлайн)", selection: $coordinator.maleVoiceID) {
                         ForEach(coordinator.availableVoices) { voice in
                             Text(voice.displayName).tag(voice.id)
                         }
                     }
+
+                    Picker("👩 Женский голос (оффлайн)", selection: $coordinator.femaleVoiceID) {
+                        ForEach(coordinator.availableVoices) { voice in
+                            Text(voice.displayName).tag(voice.id)
+                        }
+                    }
+
+                    Picker("📢 Диктор / без имени", selection: $coordinator.narratorVoiceID) {
+                        ForEach(coordinator.availableVoices) { voice in
+                            Text(voice.displayName).tag(voice.id)
+                        }
+                    }
+
+                    Button("Скачать больше голосов в Настройках iOS") {
+                        coordinator.ttsEngine.openSystemVoiceSettings()
+                    }
+                    .font(.caption)
 
                     HStack {
                         Text("Скорость: \(String(format: "%.2fx", coordinator.speechRate))")

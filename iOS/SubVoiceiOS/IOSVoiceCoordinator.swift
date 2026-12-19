@@ -33,9 +33,21 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
-    @Published public var selectedVoiceID: String = "" {
+    @Published public var maleVoiceID: String = "" {
         didSet {
-            UserDefaults.standard.set(selectedVoiceID, forKey: "ios_selectedVoiceID")
+            UserDefaults.standard.set(maleVoiceID, forKey: "ios_maleVoiceID")
+            syncTTSSettings()
+        }
+    }
+    @Published public var femaleVoiceID: String = "" {
+        didSet {
+            UserDefaults.standard.set(femaleVoiceID, forKey: "ios_femaleVoiceID")
+            syncTTSSettings()
+        }
+    }
+    @Published public var narratorVoiceID: String = "" {
+        didSet {
+            UserDefaults.standard.set(narratorVoiceID, forKey: "ios_narratorVoiceID")
             syncTTSSettings()
         }
     }
@@ -72,6 +84,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     @Published public var availableVoices: [VoiceOption] = []
 
     public let ttsEngine = TTSEngine()
+    private let subtitleParser = SubtitleParser()
     private let deduplicator = Deduplicator(historyRetentionSeconds: 12.0)
     private var listener: NWListener?
     private let networkQueue = DispatchQueue(label: "subvoice.ios.broadcast.receiver")
@@ -84,7 +97,9 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     public init() {
         self.useGemini = UserDefaults.standard.bool(forKey: "ios_useGemini")
         self.geminiApiKey = UserDefaults.standard.string(forKey: "ios_geminiApiKey") ?? ""
-        self.selectedVoiceID = UserDefaults.standard.string(forKey: "ios_selectedVoiceID") ?? ""
+        self.maleVoiceID = UserDefaults.standard.string(forKey: "ios_maleVoiceID") ?? ""
+        self.femaleVoiceID = UserDefaults.standard.string(forKey: "ios_femaleVoiceID") ?? ""
+        self.narratorVoiceID = UserDefaults.standard.string(forKey: "ios_narratorVoiceID") ?? ""
         let savedRate = UserDefaults.standard.float(forKey: "ios_speechRate")
         self.speechRate = savedRate > 0 ? savedRate : 1.05
         if UserDefaults.standard.object(forKey: "ios_keepAliveEnabled") != nil {
@@ -182,9 +197,11 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             }
         }
         availableVoices = list
-        if selectedVoiceID.isEmpty, let first = list.first {
-            selectedVoiceID = first.id
-        }
+        let firstMale = list.first(where: { $0.gender == "Мужской" })?.id ?? list.first?.id ?? ""
+        let firstFemale = list.first(where: { $0.gender == "Женский" })?.id ?? list.first?.id ?? ""
+        if maleVoiceID.isEmpty { maleVoiceID = firstMale }
+        if femaleVoiceID.isEmpty { femaleVoiceID = firstFemale }
+        if narratorVoiceID.isEmpty { narratorVoiceID = firstMale }
     }
 
     public func syncTTSSettings() {
@@ -197,12 +214,11 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         if useGemini && !ttsEngine.geminiApiKey.isEmpty {
             ttsEngine.maleVoiceID = "gemini:Charon"
             ttsEngine.femaleVoiceID = "gemini:Kore"
-            ttsEngine.narratorVoiceID = "gemini:Charon"
+            ttsEngine.narratorVoiceID = "gemini:Puck"
         } else {
-            let voice = selectedVoiceID
-            ttsEngine.maleVoiceID = voice
-            ttsEngine.femaleVoiceID = voice
-            ttsEngine.narratorVoiceID = voice
+            ttsEngine.maleVoiceID = maleVoiceID
+            ttsEngine.femaleVoiceID = femaleVoiceID
+            ttsEngine.narratorVoiceID = narratorVoiceID
         }
     }
 
@@ -264,7 +280,11 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     public func speakTestPhrase() {
         activateBackgroundAudioSession()
         syncTTSSettings()
-        handleIncomingSubtitle("Привет! SubVoice готов озвучивать субтитры поверх игры.", ignoreForegroundCheck: true)
+        let testDialogue = [
+            SubtitleRole.femaleDialogue(speaker: "Лусия", text: "Привет! Женский голос работает."),
+            SubtitleRole.maleDialogue(speaker: "Джейсон", text: "Отлично, мужской голос тоже на связи.")
+        ]
+        ttsEngine.speakMultiple(subtitles: testDialogue.map { StabilizedSubtitle(role: $0, isClean: true) })
     }
 
     public func stopSpeaking() {
@@ -382,18 +402,36 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
         let cleaned = SpeechCleaner.cleanForSpeech(rawText)
         guard !cleaned.isEmpty else { return }
-        guard !deduplicator.isDuplicate(cleaned) else { return }
-        deduplicator.markAsSpoken(cleaned)
 
-        activateBackgroundAudioSession()
-        lastReceivedText = cleaned
-        recentLines.insert(cleaned, at: 0)
-        if recentLines.count > 30 {
-            recentLines.removeLast(recentLines.count - 30)
+        let parsedRoles = subtitleParser.parseMultiLine(rawText: rawText)
+        let roles: [SubtitleRole] = parsedRoles.isEmpty
+            ? [.actionHint(text: cleaned)]
+            : parsedRoles
+
+        var freshSubtitles: [StabilizedSubtitle] = []
+        for role in roles {
+            let spoken = SpeechCleaner.cleanForSpeech(role.spokenText)
+            guard !spoken.isEmpty, !deduplicator.isDuplicate(spoken) else { continue }
+            deduplicator.markAsSpoken(spoken)
+
+            let prefix: String
+            switch role {
+            case .femaleDialogue(let speaker, _): prefix = "👩 \(speaker): "
+            case .maleDialogue(let speaker, _): prefix = "👨 \(speaker): "
+            case .actionHint: prefix = ""
+            }
+            let logLine = "\(prefix)\(spoken)"
+            lastReceivedText = logLine
+            recentLines.insert(logLine, at: 0)
+            if recentLines.count > 30 {
+                recentLines.removeLast(recentLines.count - 30)
+            }
+            freshSubtitles.append(StabilizedSubtitle(role: role, isClean: true))
         }
 
-        let role = SubtitleRole.actionHint(text: cleaned)
-        ttsEngine.speakMultiple(subtitles: [StabilizedSubtitle(role: role, isClean: true)])
+        guard !freshSubtitles.isEmpty else { return }
+        activateBackgroundAudioSession()
+        ttsEngine.speakMultiple(subtitles: freshSubtitles)
     }
 
     // MARK: - TTSEngineDelegate

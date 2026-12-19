@@ -496,12 +496,16 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
 
     public func downloadKokoroModel() {
         guard !isDownloadingKokoro else { return }
+        let mURL = kokoroModelURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tURL = kokoroTokensURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vURL = kokoroVoicesURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mURL.isEmpty, !tURL.isEmpty, !vURL.isEmpty else {
+            kokoroStatusMessage = "⚠️ Сначала укажите все 3 URL: model.onnx, tokens.txt и voices.bin"
+            return
+        }
         isDownloadingKokoro = true
         kokoroDownloadProgress = 0.0
         kokoroStatusMessage = "Начинаю загрузку..."
-        let mURL = kokoroModelURL
-        let tURL = kokoroTokensURL
-        let vURL = kokoroVoicesURL
         Task {
             do {
                 try await KokoroLocalEngine.shared.downloadFiles(

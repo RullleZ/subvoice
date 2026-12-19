@@ -253,6 +253,10 @@ struct IOSContentView: View {
                             }
                         }
 
+                        let hasAllKokoroURLs = !coordinator.kokoroModelURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && !coordinator.kokoroTokensURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && !coordinator.kokoroVoicesURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
                         Button {
                             coordinator.downloadKokoroModel()
                         } label: {
@@ -263,7 +267,7 @@ struct IOSContentView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
-                        .disabled(coordinator.isDownloadingKokoro)
+                        .disabled(coordinator.isDownloadingKokoro || !hasAllKokoroURLs)
 
                         if coordinator.isKokoroModelReady {
                             Button(role: .destructive) {
@@ -358,48 +362,6 @@ struct IOSContentView: View {
                                 .font(.caption)
                                 .foregroundStyle(coordinator.geminiTestStatus.hasPrefix("✅") ? .green : .orange)
                         }
-                    }
-
-                    // Separate bordered buttons avoid SwiftUI Form's merged HStack tap bug
-                    let isDialoguePlaying = coordinator.isSpeaking && coordinator.activeTestKind == .dialogue
-                    Button {
-                        coordinator.speakTestPhrase()
-                    } label: {
-                        Label(
-                            isDialoguePlaying ? "Озвучивается диалог... (нажми для стопа)" : "Тест голоса (Муж + Жен)",
-                            systemImage: isDialoguePlaying ? "waveform" : "play.fill"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(isDialoguePlaying ? .orange : .accentColor)
-
-                    if coordinator.isSpeaking {
-                        Button(role: .destructive) {
-                            coordinator.stopSpeaking()
-                        } label: {
-                            Label("Стоп (идёт озвучка)", systemImage: "stop.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                    } else if coordinator.stopJustPressed {
-                        Button {
-                            coordinator.stopSpeaking()
-                        } label: {
-                            Label("Остановлено", systemImage: "checkmark.circle.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.green)
-                    } else {
-                        Button(role: .destructive) {
-                            coordinator.stopSpeaking()
-                        } label: {
-                            Label("Стоп", systemImage: "stop.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
                     }
                 }
 

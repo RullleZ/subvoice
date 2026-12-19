@@ -17,6 +17,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let minOCRInterval: TimeInterval = 0.35
     private var isProcessingFrame = false
     private var lastSentText: String = ""
+    private var pendingCandidateText: String = ""
+    private var pendingCandidateHits: Int = 0
     private var flip180ByRawOrientation: [UInt32: Bool] = [:]
 
     // Default: narrow bottom-center subtitle strip (avoids corner HUD/buttons)
@@ -130,12 +132,27 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
         }
 
-        guard let result = best, result.avgConfidence >= 0.50 else { return }
+        guard let result = best, result.avgConfidence >= 0.52 else {
+            pendingCandidateText = ""
+            pendingCandidateHits = 0
+            return
+        }
         guard isLikelySubtitle(result.text, requireCyrillic: requireCyrillic) else { return }
         guard result.text != lastSentText else { return }
 
-        lastSentText = result.text
-        sendTextToMainApp(result.text)
+        // Require at least 2 consecutive matching frames (~0.7s) or high confidence (>= 0.80)
+        // to filter out single-frame HUD flashes and transition artifacts
+        if result.text == pendingCandidateText {
+            pendingCandidateHits += 1
+        } else {
+            pendingCandidateText = result.text
+            pendingCandidateHits = 1
+        }
+
+        if result.avgConfidence >= 0.80 || pendingCandidateHits >= 2 {
+            lastSentText = result.text
+            sendTextToMainApp(result.text)
+        }
     }
 
     private func isLikelySubtitle(_ text: String, requireCyrillic: Bool) -> Bool {

@@ -75,6 +75,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             pushConfigToBroadcastExtension()
         }
     }
+    @Published public var roiLeftOffset: Double = 0.15 {
+        didSet {
+            UserDefaults.standard.set(roiLeftOffset, forKey: "ios_roiLeftOffset")
+            pushConfigToBroadcastExtension()
+        }
+    }
     @Published public var roiWidth: Double = 0.70 {
         didSet {
             UserDefaults.standard.set(roiWidth, forKey: "ios_roiWidth")
@@ -113,6 +119,9 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
         if UserDefaults.standard.object(forKey: "ios_roiHeight") != nil {
             self.roiHeight = UserDefaults.standard.double(forKey: "ios_roiHeight")
+        }
+        if UserDefaults.standard.object(forKey: "ios_roiLeftOffset") != nil {
+            self.roiLeftOffset = UserDefaults.standard.double(forKey: "ios_roiLeftOffset")
         }
         if UserDefaults.standard.object(forKey: "ios_roiWidth") != nil {
             self.roiWidth = UserDefaults.standard.double(forKey: "ios_roiWidth")
@@ -321,16 +330,17 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
     }
 
-    public func applyROIPreset(bottom: Double, height: Double, width: Double) {
+    public func applyROIPreset(left: Double? = nil, bottom: Double, height: Double, width: Double) {
+        roiLeftOffset = left ?? max(0.0, (1.0 - width) / 2.0)
         roiBottomOffset = bottom
         roiHeight = height
         roiWidth = width
     }
 
     private func buildConfigPayloadData() -> Data? {
-        let x = max(0.0, (1.0 - roiWidth) / 2.0)
+        let clampedX = max(0.0, min(1.0 - roiWidth, roiLeftOffset))
         let dict: [String: Any] = [
-            "x": x,
+            "x": clampedX,
             "y": roiBottomOffset,
             "w": roiWidth,
             "h": roiHeight,

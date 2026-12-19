@@ -53,6 +53,47 @@ struct IOSContentView: View {
                 Section("Зона субтитров и фильтр HUD") {
                     Toggle("Только русские субтитры", isOn: $coordinator.cyrillicOnly)
 
+                    // Visual 16:9 game screen preview with draggable subtitle ROI box
+                    GeometryReader { geo in
+                        let w = geo.size.width
+                        let h = geo.size.height
+                        let boxW = CGFloat(coordinator.roiWidth) * w
+                        let boxH = CGFloat(coordinator.roiHeight) * h
+                        let boxX = CGFloat(max(0.0, min(1.0 - coordinator.roiWidth, coordinator.roiLeftOffset))) * w
+                        // Vision Y=0 is at bottom; SwiftUI Y=0 is at top
+                        let boxY = h - CGFloat(coordinator.roiBottomOffset + coordinator.roiHeight) * h
+
+                        ZStack(alignment: .topLeading) {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.black.opacity(0.85))
+                                .overlay(
+                                    Text("Экран игры (16:9) — перетащи рамку")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.45))
+                                )
+
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.green.opacity(0.25))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .stroke(Color.green, lineWidth: 2)
+                                )
+                                .frame(width: max(24, boxW), height: max(18, boxH))
+                                .offset(x: max(0, min(w - boxW, boxX)), y: max(0, min(h - boxH, boxY)))
+                                .gesture(
+                                    DragGesture()
+                                        .onChanged { value in
+                                            let newLeft = Double(value.location.x / w) - coordinator.roiWidth / 2.0
+                                            let newBottom = 1.0 - Double(value.location.y / h) - coordinator.roiHeight / 2.0
+                                            coordinator.roiLeftOffset = max(0.0, min(1.0 - coordinator.roiWidth, newLeft))
+                                            coordinator.roiBottomOffset = max(0.0, min(1.0 - coordinator.roiHeight, newBottom))
+                                        }
+                                )
+                        }
+                    }
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .padding(.vertical, 4)
+
                     HStack(spacing: 8) {
                         Button("Стандарт") {
                             coordinator.applyROIPreset(bottom: 0.03, height: 0.20, width: 0.70)
@@ -69,6 +110,10 @@ struct IOSContentView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
+                        Text("Сдвиг слева: \(Int(coordinator.roiLeftOffset * 100))%")
+                            .font(.caption)
+                        Slider(value: $coordinator.roiLeftOffset, in: 0.0...0.70, step: 0.02)
+
                         Text("Отступ снизу: \(Int(coordinator.roiBottomOffset * 100))%")
                             .font(.caption)
                         Slider(value: $coordinator.roiBottomOffset, in: 0.0...0.60, step: 0.02)
@@ -77,9 +122,9 @@ struct IOSContentView: View {
                             .font(.caption)
                         Slider(value: $coordinator.roiHeight, in: 0.08...1.0, step: 0.02)
 
-                        Text("Ширина по центру: \(Int(coordinator.roiWidth * 100))%")
+                        Text("Ширина зоны: \(Int(coordinator.roiWidth * 100))%")
                             .font(.caption)
-                        Slider(value: $coordinator.roiWidth, in: 0.30...1.0, step: 0.05)
+                        Slider(value: $coordinator.roiWidth, in: 0.20...1.0, step: 0.05)
                     }
                 }
 

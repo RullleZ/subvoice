@@ -25,6 +25,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     sources:
       - path: SubVoiceiOS
+      - path: Shared
       - path: ../Sources/SubVoice/Core/OCREngine.swift
       - path: ../Sources/SubVoice/Core/SubtitleParser.swift
       - path: ../Sources/SubVoice/Core/SubtitleStabilizer.swift
@@ -41,6 +42,21 @@ targets:
       - path: ../Sources/SubVoice/Resources/AuditionQuotes.swift
     dependencies:
       - target: SubVoiceBroadcastExtension
+      - target: SubVoiceWidgetExtension
+
+  SubVoiceWidgetExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.subvoice.ios.widgets
+        INFOPLIST_FILE: SubVoiceWidgetExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+    sources:
+      - path: SubVoiceWidgetExtension
+      - path: Shared
 
   SubVoiceBroadcastExtension:
     type: app-extension

@@ -4,16 +4,34 @@ import PhotosUI
 
 struct BroadcastPickerView: UIViewRepresentable {
     let preferredExtension: String
+    var triggerCount: Int = 0
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 64, height: 64))
         picker.preferredExtension = preferredExtension
         picker.showsMicrophoneButton = false
+        context.coordinator.lastTriggerCount = triggerCount
         return picker
     }
 
     func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {
         uiView.preferredExtension = preferredExtension
+        if context.coordinator.lastTriggerCount != triggerCount {
+            context.coordinator.lastTriggerCount = triggerCount
+            DispatchQueue.main.async {
+                if let button = uiView.subviews.first(where: { $0 is UIButton }) as? UIButton {
+                    button.sendActions(for: .touchUpInside)
+                }
+            }
+        }
+    }
+
+    final class Coordinator {
+        var lastTriggerCount: Int = 0
     }
 }
 
@@ -27,7 +45,10 @@ struct IOSContentView: View {
             Form {
                 Section("Захват экрана (ReplayKit)") {
                     HStack(spacing: 16) {
-                        BroadcastPickerView(preferredExtension: extensionBundleID)
+                        BroadcastPickerView(
+                            preferredExtension: extensionBundleID,
+                            triggerCount: coordinator.broadcastPickerTriggerCount
+                        )
                             .frame(width: 56, height: 56)
                             .background(Color.accentColor.opacity(0.15))
                             .clipShape(Circle())
@@ -50,6 +71,18 @@ struct IOSContentView: View {
                     }
 
                     Toggle("Фоновый режим для игр (Keep-Alive)", isOn: $coordinator.keepAliveEnabled)
+
+                    Button {
+                        coordinator.toggleVoiceoverPause()
+                    } label: {
+                        Label(
+                            coordinator.isVoiceoverPaused ? "Продолжить озвучку" : "Поставить озвучку на паузу",
+                            systemImage: coordinator.isVoiceoverPaused ? "play.fill" : "pause.fill"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(coordinator.isVoiceoverPaused ? .green : .orange)
                 }
 
                 Section("Зона субтитров и фильтр HUD") {

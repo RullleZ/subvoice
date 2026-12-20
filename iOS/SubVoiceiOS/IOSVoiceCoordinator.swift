@@ -21,6 +21,47 @@ private final class BroadcastConnectionRegistry: @unchecked Sendable {
     func all() -> [NWConnection] {
         lock.withLock { Array(connections.values) }
     }
+
+    func count() -> Int {
+        lock.withLock { connections.count }
+    }
+}
+
+private enum DarwinCommandBridge {
+    private static var isInstalled = false
+    private static var observerToken: UInt8 = 0
+
+    static func installIfNeeded() {
+        guard !isInstalled else { return }
+        isInstalled = true
+        withUnsafePointer(to: &observerToken) { ptr in
+            let observer = UnsafeRawPointer(ptr)
+            SubVoiceCommandNotification.observe(
+                SubVoiceCommandNotification.togglePause,
+                observer: observer
+            ) { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .subVoiceTogglePauseRequested, object: nil)
+                }
+            }
+            SubVoiceCommandNotification.observe(
+                SubVoiceCommandNotification.stopSpeech,
+                observer: observer
+            ) { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .subVoiceStopSpeechRequested, object: nil)
+                }
+            }
+            SubVoiceCommandNotification.observe(
+                SubVoiceCommandNotification.startBroadcast,
+                observer: observer
+            ) { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .subVoiceStartBroadcastRequested, object: nil)
+                }
+            }
+        }
+    }
 }
 
 public enum VoiceEnginePreset: String, CaseIterable, Identifiable, Sendable {
@@ -49,6 +90,9 @@ public enum VoiceTestKind: Equatable, Sendable {
 @MainActor
 public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     @Published public var isListeningForBroadcast = false
+    @Published public var isBroadcastConnected = false
+    @Published public var isVoiceoverPaused = false
+    @Published public var broadcastPickerTriggerCount = 0
     @Published public var isAppInForeground = true
     @Published public var keepAliveEnabled = true {
         didSet {
@@ -318,9 +362,17 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         applyEnginePreset(self.enginePreset, haptic: false)
         syncTTSSettings()
         setupLifecycleObservers()
+        setupControlCenterObservers()
         startLocalReceiver()
         if keepAliveEnabled {
             startBackgroundKeepAlive()
+        }
+        if UserDefaults.standard.bool(forKey: "ios_pendingControlCenterStart") {
+            UserDefaults.standard.set(false, forKey: "ios_pendingControlCenterStart")
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self?.startFromControlCenter()
+            }
         }
     }
 
@@ -372,6 +424,99 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             }
         }
         observers = [becomeActive, resignActive, interruption]
+    }
+
+    private func setupControlCenterObservers() {
+        DarwinCommandBridge.installIfNeeded()
+
+        let startObs = NotificationCenter.default.addObserver(
+            forName: .subVoiceStartBroadcastRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                UserDefaults.standard.set(false, forKey: "ios_pendingControlCenterStart")
+                self?.startFromControlCenter()
+            }
+        }
+
+        let pauseObs = NotificationCenter.default.addObserver(
+            forName: .subVoiceTogglePauseRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.toggleVoiceoverPause()
+            }
+        }
+
+        let stopObs = NotificationCenter.default.addObserver(
+            forName: .subVoiceStopSpeechRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.stopSpeaking()
+            }
+        }
+
+        observers.append(contentsOf: [startObs, pauseObs, stopObs])
+    }
+
+    private var currentLiveActivityState: SubVoiceActivityAttributes.ContentState {
+        let engineLabel: String
+        switch enginePreset {
+        case .system: engineLabel = "iOS"
+        case .edge: engineLabel = "Edge"
+        case .gemini: engineLabel = "Gemini"
+        }
+        return SubVoiceActivityAttributes.ContentState(
+            status: statusMessage,
+            lastText: lastReceivedText,
+            engineName: engineLabel,
+            isSpeaking: isSpeaking,
+            isPaused: isVoiceoverPaused,
+            isBroadcastActive: isBroadcastConnected,
+            queueCount: speechQueueCount
+        )
+    }
+
+    private func syncLiveActivity(startIfNeeded: Bool = false) {
+        let state = currentLiveActivityState
+        if startIfNeeded {
+            SubVoiceLiveActivityManager.shared.startOrUpdate(state: state)
+        } else {
+            SubVoiceLiveActivityManager.shared.update(state: state)
+        }
+    }
+
+    public func startFromControlCenter() {
+        isVoiceoverPaused = false
+        activateBackgroundAudioSession()
+        if keepAliveEnabled {
+            startBackgroundKeepAlive()
+        }
+        startLocalReceiver()
+        statusMessage = isBroadcastConnected ? "Захват уже активен" : "Нажми «Начать вещание»"
+        syncLiveActivity(startIfNeeded: true)
+        if !isBroadcastConnected {
+            broadcastPickerTriggerCount += 1
+        }
+    }
+
+    public func toggleVoiceoverPause() {
+        isVoiceoverPaused.toggle()
+        if isVoiceoverPaused {
+            ttsEngine.stop()
+            isSpeaking = false
+            activeTestKind = nil
+            speechQueueCount = 0
+            statusMessage = "Озвучка на паузе"
+        } else {
+            statusMessage = isBroadcastConnected ? "Ожидаю субтитры..." : "Готов к озвучке"
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        syncLiveActivity()
     }
 
     public func reloadVoices() {
@@ -482,6 +627,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
         syncTTSSettings()
+        syncLiveActivity()
     }
 
     public func syncTTSSettings() {
@@ -634,6 +780,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         lastTTSError = ""
         stopJustPressed = true
         statusMessage = "Озвучка остановлена"
+        syncLiveActivity()
 
         stopFeedbackTask?.cancel()
         stopFeedbackTask = Task { @MainActor [weak self] in
@@ -788,10 +935,21 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             switch state {
             case .ready:
                 Task { @MainActor in
+                    self?.isBroadcastConnected = true
+                    self?.statusMessage = "Трансляция активна — ожидаю субтитры"
                     self?.pushConfigToBroadcastExtension()
+                    self?.syncLiveActivity(startIfNeeded: true)
                 }
             case .failed, .cancelled:
                 registry.remove(id)
+                let remaining = registry.count()
+                Task { @MainActor in
+                    if remaining == 0 {
+                        self?.isBroadcastConnected = false
+                        self?.statusMessage = "Трансляция завершена"
+                        SubVoiceLiveActivityManager.shared.end(finalState: self?.currentLiveActivityState)
+                    }
+                }
             default:
                 break
             }
@@ -866,7 +1024,12 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         }
 
         guard !freshSubtitles.isEmpty else { return }
+        if isVoiceoverPaused {
+            syncLiveActivity()
+            return
+        }
         activateBackgroundAudioSession()
+        syncLiveActivity(startIfNeeded: true)
         ttsEngine.speakMultiple(subtitles: freshSubtitles)
     }
 
@@ -876,6 +1039,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             self.isSpeaking = true
             self.stopJustPressed = false
             self.statusMessage = "Озвучиваю: \(text.prefix(40))..."
+            self.syncLiveActivity()
         }
     }
 
@@ -884,8 +1048,9 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             if self.speechQueueCount == 0 {
                 self.isSpeaking = false
                 self.activeTestKind = nil
-                self.statusMessage = "Ожидаю субтитры..."
+                self.statusMessage = self.isVoiceoverPaused ? "Озвучка на паузе" : "Ожидаю субтитры..."
             }
+            self.syncLiveActivity()
         }
     }
 
@@ -899,6 +1064,7 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
                 self.isSpeaking = true
                 self.stopJustPressed = false
             }
+            self.syncLiveActivity()
         }
     }
 

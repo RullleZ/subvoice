@@ -27,16 +27,74 @@ public enum GeminiError: LocalizedError {
     }
 }
 
+internal final class ChunkEmitTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var emitted = false
+    
+    func markEmitted() {
+        lock.lock()
+        emitted = true
+        lock.unlock()
+    }
+    
+    var hasEmitted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return emitted
+    }
+}
+
 public actor GeminiBridge {
     public static let shared = GeminiBridge()
     
+    /// Ordered fallback chain across Google's active TTS/Live audio models.
+    /// All share the same 30 prebuilt studio voices (Kore, Aoede, Leda, Puck, Charon, Fenrir, etc.).
+    /// `gemini-4-live` (Paid) is selectable manually, excluded from auto-fallback to avoid billing errors on free keys.
+    public static let defaultTTSFallbackChain: [String] = [
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
+        "gemini-live-1",
+        "gemini-3.8-live",
+        "gemini-3.8-live-extended-thinking",
+        "gemini-3.1-flash-tts-preview",
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts"
+    ]
+    
+    /// Returns true if the given model ID uses the Gemini Live bidirectional WebSocket API.
+    public static func isLiveModel(_ model: String) -> Bool {
+        model.contains("-live")
+    }
+    
     private let cacheDir: URL
     private let session = URLSession(configuration: .default)
+    private var modelCooldownUntil: [String: Date] = [:]
     
     private init() {
         let temp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("subvoice_gemini_cache", isDirectory: true)
         try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
         self.cacheDir = temp
+    }
+    
+    private func candidateModels(startingWith preferred: String) -> [String] {
+        let now = Date()
+        var ordered: [String] = [preferred]
+        for model in Self.defaultTTSFallbackChain where model != preferred {
+            ordered.append(model)
+        }
+        return ordered.filter { model in
+            guard let until = modelCooldownUntil[model] else { return true }
+            return now >= until
+        }
+    }
+    
+    private func markCooldown(for model: String, seconds: TimeInterval) {
+        modelCooldownUntil[model] = Date().addingTimeInterval(seconds)
+        print("⏳ [GeminiBridge] Model '\(model)' cooled down for \(Int(seconds))s")
+    }
+    
+    private func clearCooldown(for model: String) {
+        modelCooldownUntil.removeValue(forKey: model)
     }
     
     /// Returns MD5 hex cache key for audio
@@ -79,7 +137,8 @@ public actor GeminiBridge {
         return fullWav
     }
     
-    /// Synthesizes speech strictly using the selected Gemini model (no silent jumping across models/voices)
+    /// Synthesizes speech using the selected Gemini model with automatic fallback across Google TTS/Live models
+    /// and per-model cooldowns (circuit breaker) on 429/errors to avoid repeated timeouts.
     public func synthesize(
         text: String,
         voice: String,
@@ -98,36 +157,69 @@ public actor GeminiBridge {
         }
         
         let effectiveModel = (model == "gemini-2.0-flash" || model.isEmpty) ? "gemini-3.8-live" : model
-        let fileKey = cacheKey(for: trimmedText, voice: voice, model: effectiveModel)
-        let cachedFileURL = cacheDir.appendingPathComponent("\(fileKey).wav")
+        let candidates = bypassCache ? [effectiveModel] : candidateModels(startingWith: effectiveModel)
         
-        if !bypassCache, FileManager.default.fileExists(atPath: cachedFileURL.path) {
-            return cachedFileURL
+        if candidates.isEmpty {
+            throw GeminiError.rateLimitExceeded
         }
         
-        if effectiveModel == "gemini-3.8-live" {
-            let pcm = try await GeminiLivePool.shared.speakDirectToData(
-                text: trimmedText,
-                voice: voice,
-                apiKey: trimmedKey
-            )
-            let wavData = ensureWavFormat(data: pcm)
-            try wavData.write(to: cachedFileURL)
-            return cachedFileURL
+        var lastError: Error = GeminiError.rateLimitExceeded
+        
+        for candidate in candidates {
+            let fileKey = cacheKey(for: trimmedText, voice: voice, model: candidate)
+            let cachedFileURL = cacheDir.appendingPathComponent("\(fileKey).wav")
+            
+            if !bypassCache, FileManager.default.fileExists(atPath: cachedFileURL.path) {
+                return cachedFileURL
+            }
+            
+            do {
+                if Self.isLiveModel(candidate) {
+                    let pcm = try await GeminiLivePool.shared.speakDirectToData(
+                        text: trimmedText,
+                        voice: voice,
+                        apiKey: trimmedKey,
+                        model: candidate
+                    )
+                    let wavData = ensureWavFormat(data: pcm)
+                    try wavData.write(to: cachedFileURL)
+                    clearCooldown(for: candidate)
+                    return cachedFileURL
+                }
+                
+                let audioData = try await synthesizeSingleModel(
+                    text: trimmedText,
+                    voice: voice,
+                    apiKey: trimmedKey,
+                    model: candidate
+                )
+                let wavData = ensureWavFormat(data: audioData)
+                try wavData.write(to: cachedFileURL)
+                clearCooldown(for: candidate)
+                return cachedFileURL
+            } catch let err as GeminiError {
+                lastError = err
+                switch err {
+                case .invalidApiKey, .missingApiKey:
+                    throw err
+                case .billingRequired:
+                    markCooldown(for: candidate, seconds: 600)
+                case .rateLimitExceeded:
+                    markCooldown(for: candidate, seconds: 90)
+                case .serverError, .invalidAudioData:
+                    markCooldown(for: candidate, seconds: 20)
+                }
+            } catch {
+                lastError = error
+                markCooldown(for: candidate, seconds: 20)
+            }
         }
         
-        let audioData = try await synthesizeSingleModel(
-            text: trimmedText,
-            voice: voice,
-            apiKey: trimmedKey,
-            model: effectiveModel
-        )
-        let wavData = ensureWavFormat(data: audioData)
-        try wavData.write(to: cachedFileURL)
-        return cachedFileURL
+        throw lastError
     }
     
-    /// Streams synthesized PCM chunks in real time (persistent WebSocket for gemini-3.8-live, SSE for REST TTS).
+    /// Streams synthesized PCM chunks in real time with automatic fallback across Google TTS/Live models
+    /// and per-model cooldowns (circuit breaker) on 429/errors.
     public func synthesizeStream(
         text: String,
         voice: String,
@@ -146,71 +238,118 @@ public actor GeminiBridge {
         }
         
         let effectiveModel = (model == "gemini-2.0-flash" || model.isEmpty) ? "gemini-3.8-live" : model
+        let candidates = candidateModels(startingWith: effectiveModel)
         
-        // Ultra-low latency (~450ms) persistent WebSocket path for LiveDub-style Gemini 3.8 Live
-        if effectiveModel == "gemini-3.8-live" {
-            return try await GeminiLivePool.shared.synthesizeStream(
-                text: trimmedText,
-                voice: voice,
-                apiKey: trimmedKey,
-                onChunk: onChunk
-            )
+        if candidates.isEmpty {
+            throw GeminiError.rateLimitExceeded
         }
         
-        let fileKey = cacheKey(for: trimmedText, voice: voice, model: effectiveModel)
-        let cachedFileURL = cacheDir.appendingPathComponent("\(fileKey).wav")
+        var lastError: Error = GeminiError.rateLimitExceeded
         
-        if FileManager.default.fileExists(atPath: cachedFileURL.path) {
-            return cachedFileURL
+        let emitTracker = ChunkEmitTracker()
+        let trackedOnChunk: @Sendable (Data) -> Void = { data in
+            emitTracker.markEmitted()
+            onChunk(data)
         }
         
-        let accumulatedPCM: Data
-        if effectiveModel.hasPrefix("gemini-3.8") {
+        for candidate in candidates {
+            let fileKey = cacheKey(for: trimmedText, voice: voice, model: candidate)
+            let cachedFileURL = cacheDir.appendingPathComponent("\(fileKey).wav")
+            
+            if FileManager.default.fileExists(atPath: cachedFileURL.path) {
+                return cachedFileURL
+            }
+            
             do {
-                accumulatedPCM = try await streamInteractionsAudio(
-                    text: trimmedText,
-                    voice: voice,
-                    apiKey: trimmedKey,
-                    model: effectiveModel,
-                    onChunk: onChunk
-                )
-            } catch let err as GeminiError {
-                switch err {
-                case .invalidApiKey, .billingRequired, .rateLimitExceeded:
-                    throw err
-                default:
+                // Ultra-low latency (~450ms) persistent WebSocket path for Live API models
+                if Self.isLiveModel(candidate) {
+                    let result = try await GeminiLivePool.shared.synthesizeStream(
+                        text: trimmedText,
+                        voice: voice,
+                        apiKey: trimmedKey,
+                        model: candidate,
+                        onChunk: trackedOnChunk
+                    )
+                    clearCooldown(for: candidate)
+                    return result
+                }
+                
+                let accumulatedPCM: Data
+                if candidate.hasPrefix("gemini-3.8") {
+                    do {
+                        accumulatedPCM = try await streamInteractionsAudio(
+                            text: trimmedText,
+                            voice: voice,
+                            apiKey: trimmedKey,
+                            model: candidate,
+                            onChunk: trackedOnChunk
+                        )
+                    } catch let err as GeminiError {
+                        if emitTracker.hasEmitted { throw err }
+                        switch err {
+                        case .invalidApiKey, .billingRequired, .rateLimitExceeded, .missingApiKey:
+                            throw err
+                        default:
+                            accumulatedPCM = try await streamGenerateContentAudio(
+                                text: trimmedText,
+                                voice: voice,
+                                apiKey: trimmedKey,
+                                model: candidate,
+                                onChunk: trackedOnChunk
+                            )
+                        }
+                    } catch {
+                        if emitTracker.hasEmitted { throw error }
+                        accumulatedPCM = try await streamGenerateContentAudio(
+                            text: trimmedText,
+                            voice: voice,
+                            apiKey: trimmedKey,
+                            model: candidate,
+                            onChunk: trackedOnChunk
+                        )
+                    }
+                } else {
                     accumulatedPCM = try await streamGenerateContentAudio(
                         text: trimmedText,
                         voice: voice,
                         apiKey: trimmedKey,
-                        model: effectiveModel,
-                        onChunk: onChunk
+                        model: candidate,
+                        onChunk: trackedOnChunk
                     )
                 }
+                
+                if !accumulatedPCM.isEmpty {
+                    let wavData = ensureWavFormat(data: accumulatedPCM)
+                    try? wavData.write(to: cachedFileURL)
+                }
+                clearCooldown(for: candidate)
+                return nil
+            } catch let err as GeminiError {
+                lastError = err
+                switch err {
+                case .invalidApiKey, .missingApiKey:
+                    throw err
+                case .billingRequired:
+                    markCooldown(for: candidate, seconds: 600)
+                case .rateLimitExceeded:
+                    markCooldown(for: candidate, seconds: 90)
+                case .serverError, .invalidAudioData:
+                    markCooldown(for: candidate, seconds: 20)
+                }
+                // Never splice a second model's audio on top of already-emitted chunks
+                if emitTracker.hasEmitted {
+                    throw err
+                }
             } catch {
-                accumulatedPCM = try await streamGenerateContentAudio(
-                    text: trimmedText,
-                    voice: voice,
-                    apiKey: trimmedKey,
-                    model: effectiveModel,
-                    onChunk: onChunk
-                )
+                lastError = error
+                markCooldown(for: candidate, seconds: 20)
+                if emitTracker.hasEmitted {
+                    throw error
+                }
             }
-        } else {
-            accumulatedPCM = try await streamGenerateContentAudio(
-                text: trimmedText,
-                voice: voice,
-                apiKey: trimmedKey,
-                model: effectiveModel,
-                onChunk: onChunk
-            )
         }
         
-        if !accumulatedPCM.isEmpty {
-            let wavData = ensureWavFormat(data: accumulatedPCM)
-            try? wavData.write(to: cachedFileURL)
-        }
-        return nil
+        throw lastError
     }
     
     /// Test connection helper — always hits live Google API (bypasses disk cache)

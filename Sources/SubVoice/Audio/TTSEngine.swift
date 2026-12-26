@@ -158,9 +158,9 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:svetlana", name: "Светлана (Edge Neural Стриминг)", engine: "Edge", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "qwen3:serena", name: "Русский женский (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Женский", isEnhanced: true),
-            VoiceOption(id: "gemini:Kore", name: "Коре (Gemini Live Выразительный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
-            VoiceOption(id: "gemini:Aoede", name: "Аэда (Gemini Live Бархатный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
-            VoiceOption(id: "gemini:Leda", name: "Леда (Gemini Live Мягкий)", engine: "Gemini", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "gemini:Kore", name: "Коре (Gemini • Все модели • Выразительный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "gemini:Aoede", name: "Аэда (Gemini • Все модели • Бархатный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "gemini:Leda", name: "Леда (Gemini • Все модели • Мягкий)", engine: "Gemini", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "gemini:Despina", name: "Деспина (Gemini Live Плавный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "silero:v5:xenia", name: "Ксения (Silero v5.4 Студийный 48kHz)", engine: "Silero", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "silero:v5:baya", name: "Бая (Silero v5.4 HD 48kHz)", engine: "Silero", gender: "Женский", isEnhanced: true),
@@ -199,9 +199,9 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:dmitry", name: "Дмитрий (Edge Neural Стриминг)", engine: "Edge", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "qwen3:ryan", name: "Русский мужской (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Puck", name: "Пак (Gemini Live Живой дубляж)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Charon", name: "Харон (Gemini Live Кинематографичный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Fenrir", name: "Фенрир (Gemini Live Напористый)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "gemini:Puck", name: "Пак (Gemini • Все модели • Живой дубляж)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "gemini:Charon", name: "Харон (Gemini • Все модели • Кинематографичный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "gemini:Fenrir", name: "Фенрир (Gemini • Все модели • Напористый)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Enceladus", name: "Энцелад (Gemini Live Уверенный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Algenib", name: "Алгениб (Gemini Live Характерный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:v5:aidar", name: "Айдар (Silero v5.4 Студийный 48kHz)", engine: "Silero", gender: "Мужской", isEnhanced: true),
@@ -662,8 +662,11 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         ocrIsClean: Bool = false
     ) async {
         // Ultra-low-latency bypass: in `.light` mode, skip external network AI rephrase (1.8-3.5s)
-        // when SubtitleStabilizer already verified 100% clean Russian dictionary words!
-        let needsCloudRephrase = aiRephraseEnabled && !geminiApiKey.isEmpty && !(aiRephraseStrength == .light && ocrIsClean)
+        // when SubtitleStabilizer already verified 100% clean Russian dictionary words —
+        // EXCEPT when the line contains a Russian homograph (same spelling, different stress)
+        // so standard iOS/macOS TTS voices don't mispronounce it.
+        let hasHomograph = SpeechCleaner.containsRussianHomograph(rawText)
+        let needsCloudRephrase = aiRephraseEnabled && !geminiApiKey.isEmpty && (!(aiRephraseStrength == .light && ocrIsClean) || hasHomograph)
         let text: String
         if needsCloudRephrase {
             text = await SpeechCleaner.aiRephrase(

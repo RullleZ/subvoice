@@ -306,12 +306,15 @@ public struct VoicesSettingsView: View {
                                 .foregroundColor(.secondary)
                                 .frame(width: 130, alignment: .leading)
                             Picker("", selection: $settings.geminiModel) {
-                                Text("gemini-3.8-live (LiveDub WebSocket • ~450мс • Рекомендуется)").tag("gemini-3.8-live")
                                 Text("gemini-3.8-flash-lite-tts (Быстрый дубляж SSE)").tag("gemini-3.8-flash-lite-tts")
                                 Text("gemini-3.8-flash-tts (Флагман актёрской речи)").tag("gemini-3.8-flash-tts")
-                                Text("gemini-3.1-flash-tts-preview (Запасная 3.1)").tag("gemini-3.1-flash-tts-preview")
-                                Text("gemini-2.5-flash-preview-tts (Legacy 2.5 Flash)").tag("gemini-2.5-flash-preview-tts")
-                                Text("gemini-2.5-pro-preview-tts (Legacy 2.5 Pro)").tag("gemini-2.5-pro-preview-tts")
+                                Text("gemini-live-1 (Live 1 • New WebSocket)").tag("gemini-live-1")
+                                Text("gemini-3.8-live (LiveDub WebSocket • ~450мс)").tag("gemini-3.8-live")
+                                Text("gemini-3.8-live-extended-thinking (Live Thinking)").tag("gemini-3.8-live-extended-thinking")
+                                Text("gemini-4-live (Live 4 • Paid)").tag("gemini-4-live")
+                                Text("gemini-3.1-flash-tts-preview (Запасная 3.1 • до 30.01.27)").tag("gemini-3.1-flash-tts-preview")
+                                Text("gemini-2.5-flash-preview-tts (Legacy 2.5 Flash • до 30.01.27)").tag("gemini-2.5-flash-preview-tts")
+                                Text("gemini-2.5-pro-preview-tts (Legacy 2.5 Pro • до 30.01.27)").tag("gemini-2.5-pro-preview-tts")
                             }
                             .frame(maxWidth: 420)
                         }

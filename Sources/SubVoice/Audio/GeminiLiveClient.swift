@@ -78,7 +78,7 @@ private final class LiveWSDelegate: NSObject, URLSessionWebSocketDelegate, @unch
             }
             return .serverError("Ключ/доступ (код \(code)): \(reason)")
         }
-        if lower.contains("quota") || lower.contains("rate") {
+        if lower.contains("quota") || lower.contains("rate") || lower.contains("resource_exhausted") || lower.contains("exceeded") || lower.contains("too many") || lower.contains("429") {
             return .rateLimitExceeded
         }
         return .serverError("WebSocket закрыт (\(code)): \(reason)")
@@ -90,6 +90,7 @@ private final class LiveWSDelegate: NSObject, URLSessionWebSocketDelegate, @unch
 public actor GeminiLiveSession {
     private let voice: String
     private let apiKey: String
+    private let model: String
     private var urlSession: URLSession?
     private var wsDelegate: LiveWSDelegate?
     private var webSocket: URLSessionWebSocketTask?
@@ -98,9 +99,10 @@ public actor GeminiLiveSession {
     private var turnsInSession = 0
     private let maxTurnsBeforeRefresh = 14
     
-    init(voice: String, apiKey: String) {
+    init(voice: String, apiKey: String, model: String = "gemini-3.8-live") {
         self.voice = voice
         self.apiKey = apiKey
+        self.model = model
     }
     
     deinit {
@@ -178,7 +180,7 @@ public actor GeminiLiveSession {
             
             let setupPayload: [String: Any] = [
                 "setup": [
-                    "model": "models/gemini-3.8-live",
+                    "model": "models/\(model)",
                     "generationConfig": [
                         "responseModalities": ["AUDIO"],
                         "speechConfig": [
@@ -217,7 +219,7 @@ public actor GeminiLiveSession {
                     self.isSetupComplete = true
                     self.turnsInSession = 0
                     self.startKeepAlive(ws: ws)
-                    print("⚡ [GeminiLive] WebSocket READY for voice '\(voice)'")
+                    print("⚡ [GeminiLive] WebSocket READY for model '\(model)', voice '\(voice)'")
                     return
                 }
             }
@@ -235,15 +237,19 @@ public actor GeminiLiveSession {
                 try await connectAndSetup()
             }
             
+            let emitTracker = ChunkEmitTracker()
             do {
-                return try await performTurn(text: text, onChunk: onChunk)
+                return try await performTurn(text: text) { chunk in
+                    emitTracker.markEmitted()
+                    onChunk(chunk)
+                }
             } catch let gemErr as GeminiError {
                 close()
                 switch gemErr {
                 case .invalidApiKey, .billingRequired, .rateLimitExceeded:
                     throw gemErr
                 default:
-                    if attempt == 0 && wasExisting {
+                    if attempt == 0 && wasExisting && !emitTracker.hasEmitted {
                         continue
                     }
                     throw gemErr
@@ -256,7 +262,7 @@ public actor GeminiLiveSession {
                 if let ce = closeErr, closeCode == 1008 {
                     throw ce
                 }
-                if attempt == 0 && wasExisting {
+                if attempt == 0 && wasExisting && !emitTracker.hasEmitted {
                     print("🔄 [GeminiLive] Idle socket dropped, reconnecting...")
                     continue
                 }
@@ -351,7 +357,7 @@ public actor GeminiLiveSession {
                 return .billingRequired(msg)
             }
             return .serverError("Доступ запрещён: \(msg)")
-        } else if code == 429 || lower.contains("quota") || lower.contains("rate limit") {
+        } else if code == 429 || lower.contains("quota") || lower.contains("rate limit") || lower.contains("resource_exhausted") || lower.contains("exceeded") {
             return .rateLimitExceeded
         }
         return .serverError(msg)
@@ -376,39 +382,39 @@ public actor GeminiLivePool {
         self.cacheDir = temp
     }
     
-    private func sessionKey(voice: String, apiKey: String) -> String {
+    private func sessionKey(voice: String, apiKey: String, model: String) -> String {
         let digest = Insecure.MD5.hash(data: Data(apiKey.utf8)).map { String(format: "%02hhx", $0) }.joined().prefix(8)
-        return "\(voice)_\(digest)"
+        return "\(model)_\(voice)_\(digest)"
     }
     
-    private func cacheFile(text: String, voice: String) -> URL {
-        let raw = "gemini-3.8-live_\(voice)_\(text.trimmingCharacters(in: .whitespacesAndNewlines))"
+    private func cacheFile(text: String, voice: String, model: String) -> URL {
+        let raw = "\(model)_\(voice)_\(text.trimmingCharacters(in: .whitespacesAndNewlines))"
         let hash = Insecure.MD5.hash(data: Data(raw.utf8)).map { String(format: "%02hhx", $0) }.joined()
         return cacheDir.appendingPathComponent("\(hash).wav")
     }
     
-    private func getSession(voice: String, apiKey: String) async -> GeminiLiveSession {
-        let key = sessionKey(voice: voice, apiKey: apiKey)
+    private func getSession(voice: String, apiKey: String, model: String = "gemini-3.8-live") async -> GeminiLiveSession {
+        let key = sessionKey(voice: voice, apiKey: apiKey, model: model)
         if let existing = sessions[key] {
             return existing
         }
-        // Close stale sessions for the same voice if key changed
-        for (k, s) in sessions where k.hasPrefix("\(voice)_") {
+        // Close stale sessions for the same model+voice if key changed
+        for (k, s) in sessions where k.hasPrefix("\(model)_\(voice)_") {
             await s.close()
             sessions.removeValue(forKey: k)
         }
-        let created = GeminiLiveSession(voice: voice, apiKey: apiKey)
+        let created = GeminiLiveSession(voice: voice, apiKey: apiKey, model: model)
         sessions[key] = created
         return created
     }
     
-    public func warmUpVoices(_ voices: [String], apiKey: String) {
+    public func warmUpVoices(_ voices: [String], apiKey: String, model: String = "gemini-3.8-live") {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { return }
         let uniqueVoices = Set(voices.filter { !$0.isEmpty })
         for v in uniqueVoices {
             Task {
-                let session = await self.getSession(voice: v, apiKey: trimmedKey)
+                let session = await self.getSession(voice: v, apiKey: trimmedKey, model: model)
                 try? await session.warmUp()
             }
         }
@@ -422,8 +428,8 @@ public actor GeminiLivePool {
     }
     
     /// Direct non-streaming synthesis via WebSocket (used by API key test check)
-    public func speakDirectToData(text: String, voice: String, apiKey: String) async throws -> Data {
-        let session = await getSession(voice: voice, apiKey: apiKey)
+    public func speakDirectToData(text: String, voice: String, apiKey: String, model: String = "gemini-3.8-live") async throws -> Data {
+        let session = await getSession(voice: voice, apiKey: apiKey, model: model)
         return try await session.speakStreaming(text: text) { _ in }
     }
     
@@ -432,6 +438,7 @@ public actor GeminiLivePool {
         text: String,
         voice: String,
         apiKey: String,
+        model: String = "gemini-3.8-live",
         bypassCache: Bool = false,
         onChunk: @Sendable (Data) -> Void
     ) async throws -> URL? {
@@ -444,12 +451,12 @@ public actor GeminiLivePool {
             throw GeminiError.missingApiKey
         }
         
-        let cachedURL = cacheFile(text: trimmedText, voice: voice)
+        let cachedURL = cacheFile(text: trimmedText, voice: voice, model: model)
         if !bypassCache, FileManager.default.fileExists(atPath: cachedURL.path) {
             return cachedURL
         }
         
-        let session = await getSession(voice: voice, apiKey: trimmedKey)
+        let session = await getSession(voice: voice, apiKey: trimmedKey, model: model)
         let pcmData = try await session.speakStreaming(text: trimmedText, onChunk: onChunk)
         
         // Save full WAV to disk cache for instant 0ms replay later

@@ -503,11 +503,11 @@ public final class AppState: ObservableObject, CaptureManagerDelegate, TTSEngine
                 statusMessage = "Запуск захвата..."
                 
                 // Pre-warm Gemini Live WebSockets in parallel with ScreenCaptureKit startup
-                if settings.geminiModel == "gemini-3.8-live", !settings.geminiApiKey.isEmpty {
+                if GeminiBridge.isLiveModel(settings.geminiModel), !settings.geminiApiKey.isEmpty {
                     let voices = [settings.femaleVoiceID, settings.maleVoiceID, settings.narratorVoiceID]
                         .filter { $0.hasPrefix("gemini:") }
                         .map { String($0.dropFirst(7)) }
-                    await GeminiLivePool.shared.warmUpVoices(voices, apiKey: settings.geminiApiKey)
+                    await GeminiLivePool.shared.warmUpVoices(voices, apiKey: settings.geminiApiKey, model: settings.geminiModel)
                 }
                 
                 stabilizer.clear()

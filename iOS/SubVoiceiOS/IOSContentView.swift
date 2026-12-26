@@ -322,10 +322,14 @@ struct IOSContentView: View {
 
                         Picker("Модель Gemini TTS", selection: $coordinator.geminiModel) {
                             Text("gemini-3.8-flash-lite-tts (Быстрый)").tag("gemini-3.8-flash-lite-tts")
-                            Text("gemini-3.8-live (LiveDub WS)").tag("gemini-3.8-live")
                             Text("gemini-3.8-flash-tts (Флагман)").tag("gemini-3.8-flash-tts")
-                            Text("gemini-3.1-flash-tts-preview").tag("gemini-3.1-flash-tts-preview")
-                            Text("gemini-2.5-flash-preview-tts").tag("gemini-2.5-flash-preview-tts")
+                            Text("gemini-live-1 (Live 1 • New)").tag("gemini-live-1")
+                            Text("gemini-3.8-live (LiveDub WS)").tag("gemini-3.8-live")
+                            Text("gemini-3.8-live-extended-thinking").tag("gemini-3.8-live-extended-thinking")
+                            Text("gemini-4-live (Paid)").tag("gemini-4-live")
+                            Text("gemini-3.1-flash-tts-preview (до 30.01.27)").tag("gemini-3.1-flash-tts-preview")
+                            Text("gemini-2.5-flash-preview-tts (до 30.01.27)").tag("gemini-2.5-flash-preview-tts")
+                            Text("gemini-2.5-pro-preview-tts (до 30.01.27)").tag("gemini-2.5-pro-preview-tts")
                         }
 
                         Button {

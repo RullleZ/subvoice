@@ -521,6 +521,84 @@ public struct SpeechCleaner: Sendable {
         return result
     }
     
+    /// Russian homographs (same spelling, different stress depending on context) and e/ё-ambiguous words
+    /// that standard iOS AVSpeechSynthesizer voices frequently mispronounce without disambiguation.
+    private static let russianHomographs: Set<String> = [
+        // Classic stress homographs (base + common inflected forms)
+        "замок", "замка", "замку", "замком", "замке", "замки", "замков", "замкам", "замками", "замках",
+        "мука", "муки", "муке", "муку", "мукой",
+        "стоит", "стоят",
+        "плачу", "платит", "платим", "платите", "платят",
+        "дорога", "дорогу", "дороге", "дорогой",
+        "пропасть",
+        "трусы", "трусов", "трусам", "трусами", "трусах",
+        "орган", "органа", "органу", "органом", "органе", "органы", "органов",
+        "хлопок", "хлопка", "хлопку", "хлопком", "хлопке",
+        "белки", "белков", "белка", "белок", "белку", "белкой",
+        "стрелки", "стрелок", "стрелке", "стрелку",
+        "духи", "духов", "духам", "духами", "духах",
+        "атлас", "атласа", "атласу", "атласом", "атласе",
+        "ирис", "ириса", "ирису", "ирисом", "ирисе",
+        "парить", "парит", "парю", "парим", "парят",
+        "дома",
+        "село",
+        "потом",
+        "уже",
+        "кружки", "кружков", "кружкам",
+        "гвоздики", "гвоздик",
+        "вина", "вины",
+        "пила",
+        "мою",
+        "сели",
+        "полы", "полов",
+        "пищи",
+        "полки", "полков", "полку",
+        "сорок",
+        "жаркое",
+        "виски",
+        "ворона", "вороны",
+        "капель",
+        "бегу",
+        "цели",
+        "вырезать", "перерезать", "насыпать", "засыпать", "отсыпать", "рассыпать",
+        "узнаю", "признаю", "открываю",
+        "пишу", "машу", "пашу",
+        "большая", "большую", "большой", "большие",
+        "ноги", "руки", "реки", "стены", "головы", "воды", "косы", "норы", "совы",
+        "окна", "стекла", "ведра", "колеса", "письма", "масла",
+        "дела", "слова", "тела", "места", "поля", "моря", "леса", "города", "глаза",
+        // Common e/ё homographs (when written with "е")
+        "все", "мел", "небо", "небе", "передохнем", "узнаем", "признаем",
+        "берем", "идем", "живем", "ждем", "зовем", "несем", "ведем", "даем"
+    ]
+
+    /// Extracts Russian homograph words present in the text (preserving order, unique lowercased tokens).
+    public static func detectRussianHomographs(in text: String) -> [String] {
+        var found: [String] = []
+        var seen: Set<String> = []
+        let tokens = text.lowercased().split { !$0.isLetter }
+        for rawToken in tokens {
+            let word = String(rawToken)
+            if russianHomographs.contains(word) && !seen.contains(word) {
+                seen.insert(word)
+                found.append(word)
+            }
+        }
+        return found
+    }
+
+    /// Fast O(n) check indicating whether the subtitle contains Russian homographs
+    /// whose stress may be mispronounced by standard iOS/macOS TTS voices.
+    public static func containsRussianHomograph(_ text: String) -> Bool {
+        let tokens = text.lowercased().split { !$0.isLetter }
+        for rawToken in tokens {
+            if russianHomographs.contains(String(rawToken)) {
+                return true
+            }
+        }
+        return false
+    }
+
     private static let aiRephraseSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.waitsForConnectivity = false
@@ -561,7 +639,9 @@ public struct SpeechCleaner: Sendable {
         let fallback = softenProfanity ? self.softenProfanity(text, level: profanityLevel) : text
         guard !apiKey.isEmpty, !text.isEmpty else { return fallback }
         let safeModel = model.isEmpty ? "gemini-3.5-flash-lite" : model
-        let cacheKey = "\(safeModel)|\(strength.rawValue)|\(softenProfanity)|\(profanityLevel.rawValue)|\(text)"
+        let detectedHomographs = detectRussianHomographs(in: text)
+        let homographKey = detectedHomographs.joined(separator: ",")
+        let cacheKey = "\(safeModel)|\(strength.rawValue)|\(softenProfanity)|\(profanityLevel.rawValue)|\(homographKey)|\(text)"
         if let cached = RephraseCache.shared.get(cacheKey) {
             return cached
         }
@@ -595,7 +675,14 @@ public struct SpeechCleaner: Sendable {
         } else {
             profanityInstruction = ""
         }
-        let prompt = "\(strengthInstruction)\(profanityInstruction) Верни ТОЛЬКО текст реплики:\n\(text)"
+        let homographInstruction: String
+        if !detectedHomographs.isEmpty {
+            let list = detectedHomographs.joined(separator: ", ")
+            homographInstruction = " В тексте есть слова с разным ударением (\(list)): восстанови букву «ё» где нужно (все/всё, передохнем/передохнём и т.п.), а неоднозначные омографы замени по смыслу на однозначные по ударению синонимы (например: зАмок→крепость, замОк→дверной замок/засов, мУка→страдание, стОит→заслуживает/обойдётся, стоИт→находится, плАчу→рыдаю, плачУ→отдаю деньги, прОпасть→обрыв, пропАсть→исчезнуть, ужЕ→сейчас, Уже→теснее, потОм→после, пОтом→испариной, дОма→в квартире, домА→здания, крУжки→чашки, кружкИ→секции, трУсы→трусишки, трусЫ→бельё, хлОпок→ткань, хлопОк→щелчок, бЕлки→зверьки, белкИ→протеины, стрЕлки→указатели, стрелкИ→бойцы), чтобы синтезатор речи iOS не ошибся с ударением. Знак ударения не ставь."
+        } else {
+            homographInstruction = " Если встретишь слова с разным ударением (омографы) или пропавшую букву «ё», восстанови «ё» или замени омограф на однозначный синоним без знака ударения."
+        }
+        let prompt = "\(strengthInstruction)\(profanityInstruction)\(homographInstruction) Верни ТОЛЬКО текст реплики:\n\(text)"
         
         var genConfig: [String: Any] = [
             "temperature": strength == .light ? 0.1 : (strength == .medium ? 0.5 : 0.75),

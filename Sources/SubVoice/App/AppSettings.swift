@@ -438,6 +438,30 @@ public final class AppSettings: ObservableObject {
         maleVoiceID = "qwen3:ryan"
         narratorVoiceID = "qwen3:ryan"
     }
+
+    public func applyQwen3_17BPreset() {
+        femaleVoiceID = "qwen3_17b:female"
+        maleVoiceID = "qwen3_17b:male"
+        narratorVoiceID = "qwen3_17b:male"
+    }
+
+    public func applyChatterboxPreset() {
+        femaleVoiceID = "chatterbox:female"
+        maleVoiceID = "chatterbox:male"
+        narratorVoiceID = "chatterbox:male"
+    }
+
+    public func applyFishPreset() {
+        femaleVoiceID = "fish:female"
+        maleVoiceID = "fish:male"
+        narratorVoiceID = "fish:male"
+    }
+
+    public func applyVoxCPMPreset() {
+        femaleVoiceID = "voxcpm:female"
+        maleVoiceID = "voxcpm:male"
+        narratorVoiceID = "voxcpm:male"
+    }
     
     public func saveCurrentROIPreset(name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

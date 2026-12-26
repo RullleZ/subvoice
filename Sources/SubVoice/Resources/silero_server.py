@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os
 import sys
+import gc
 import io
 import json
 import hashlib
@@ -51,7 +52,7 @@ try:
 except ImportError:
     PIPER_AVAILABLE = False
 
-SERVER_VERSION = 4
+SERVER_VERSION = 5
 
 # Find model paths (prefer Application Support so app updates stay tiny)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -99,11 +100,31 @@ if os.path.exists(MODEL_V4_PATH):
         print(f"Failed to load Silero v4: {e}", file=sys.stderr)
 
 PIPER_VOICES = {}
-QWEN3_MODEL = None
-QWEN3_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit"
 QWEN3_REFS_DIR = os.path.join(MODELS_DIR, "qwen3_refs")
+QWEN3_REF_TEXT = "Спокойный ровный голос для естественной русской озвучки диалогов в игре."
 QWEN3_REF_CACHE = {}
-qwen3_lock = threading.Lock()
+
+# Registry of Apple Silicon MLX multilingual TTS models (all support Russian via zero-shot cloning / multilingual training)
+MLX_MODEL_REPOS = {
+    "qwen3": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+    "qwen3_17b": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+    "chatterbox": "mlx-community/chatterbox-multilingual-v3",
+    "fish": "mlx-community/fish-audio-drama-3-4bit",
+    "voxcpm": "mlx-community/VoxCPM2-8bit",
+}
+ACTIVE_MLX_KEY = None
+ACTIVE_MLX_MODEL = None
+mlx_model_lock = threading.Lock()
+
+
+def resample_to_24k(audio_np: np.ndarray, src_sr: int) -> np.ndarray:
+    """Resamples 1D float32 audio to 24kHz for uniform PCM streaming to SileroBridge."""
+    if src_sr == 24000 or audio_np.size == 0 or src_sr <= 0:
+        return audio_np
+    target_len = max(1, int(round(audio_np.size * (24000.0 / float(src_sr)))))
+    x_old = np.linspace(0.0, 1.0, num=audio_np.size, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+    return np.interp(x_new, x_old, audio_np).astype(np.float32)
 
 
 def get_qwen3_ref_audio(gender: str, style: str):
@@ -128,7 +149,7 @@ def get_qwen3_ref_audio(gender: str, style: str):
                 spk = "xenia" if norm_gender == "female" else "aidar"
                 with torch.inference_mode():
                     arr = m.apply_tts(
-                        text="Спокойный ровный голос для естественной русской озвучки диалогов в игре.",
+                        text=QWEN3_REF_TEXT,
                         speaker=spk,
                         sample_rate=24000,
                     ).numpy()
@@ -142,39 +163,32 @@ def get_qwen3_ref_audio(gender: str, style: str):
     return None
 
 
-def get_qwen3_model():
-    global QWEN3_MODEL
+def get_mlx_model(engine_key: str):
+    """Lazily loads an MLX TTS model by engine_key, keeping only 1 MLX model in unified RAM at a time."""
+    global ACTIVE_MLX_KEY, ACTIVE_MLX_MODEL
     if not MLX_AUDIO_AVAILABLE:
         return None
-    if QWEN3_MODEL is not None:
-        return QWEN3_MODEL
-    with qwen3_lock:
-        if QWEN3_MODEL is None:
-            print(f"Loading Qwen3-TTS MLX 8-bit Base ({QWEN3_MODEL_ID})...")
-            m = mlx_load_model(QWEN3_MODEL_ID)
-            # Pre-warm Metal shaders once so the very first subtitle plays in ~400ms
-            try:
-                warm_ref = get_qwen3_ref_audio("male", "calm")
-                if warm_ref is not None:
-                    for _ in m.generate(
-                        text="Привет.",
-                        ref_audio=warm_ref,
-                        lang_code="russian",
-                        temperature=0.72,
-                        top_p=0.88,
-                        repetition_penalty=1.08,
-                        max_tokens=30,
-                        stream=True,
-                        streaming_interval=0.45,
-                    ):
-                        pass
-                if mx is not None:
-                    mx.clear_cache()
-            except Exception as e:
-                print(f"Qwen3 warmup warning: {e}", file=sys.stderr)
-            QWEN3_MODEL = m
-            print("Qwen3-TTS 0.6B-Base-8bit MLX loaded & warmed up!")
-    return QWEN3_MODEL
+    repo_id = MLX_MODEL_REPOS.get(engine_key)
+    if not repo_id:
+        return None
+    if ACTIVE_MLX_KEY == engine_key and ACTIVE_MLX_MODEL is not None:
+        return ACTIVE_MLX_MODEL
+    with mlx_model_lock:
+        if ACTIVE_MLX_KEY == engine_key and ACTIVE_MLX_MODEL is not None:
+            return ACTIVE_MLX_MODEL
+        if ACTIVE_MLX_MODEL is not None:
+            print(f"Unloading previous MLX model '{ACTIVE_MLX_KEY}' to free unified RAM...")
+            ACTIVE_MLX_MODEL = None
+            ACTIVE_MLX_KEY = None
+            gc.collect()
+            if mx is not None:
+                mx.clear_cache()
+        print(f"Loading MLX TTS model '{engine_key}' ({repo_id})...")
+        m = mlx_load_model(repo_id)
+        ACTIVE_MLX_KEY = engine_key
+        ACTIVE_MLX_MODEL = m
+        print(f"MLX TTS model '{engine_key}' loaded & ready!")
+    return ACTIVE_MLX_MODEL
 
 
 def get_piper_voice(name: str):
@@ -427,50 +441,92 @@ class SileroHandler(BaseHTTPRequestHandler):
                 asyncio.run(stream_edge())
                 return
 
-            if speaker.startswith("qwen3:"):
-                model = get_qwen3_model()
-                if model is None:
-                    raise RuntimeError("mlx-audio not installed")
-                q_voice = speaker.split(":", 1)[1].lower()
-                # Safe bounds: temperature < 0.55 causes EOS miss / infinite vowel stretching in Qwen3-TTS
-                q_temp = max(0.55, min(1.00, float(params.get("qwen_temp", 0.72))))
-                q_top_p = max(0.70, min(1.00, float(params.get("qwen_top_p", 0.88))))
-                raw_style = str(params.get("qwen_instruct", "calm")).lower()
-                if "deep" in raw_style or "soft" in raw_style or "subdued" in raw_style:
-                    style_key = "deep"
-                elif "lively" in raw_style or "express" in raw_style:
-                    style_key = "lively"
-                else:
-                    style_key = "calm"
+            if ":" in speaker:
+                engine_prefix, voice_arg = speaker.split(":", 1)
+                if engine_prefix in MLX_MODEL_REPOS:
+                    model = get_mlx_model(engine_prefix)
+                    if model is None:
+                        raise RuntimeError("mlx-audio not installed")
+                    q_voice = voice_arg.lower()
+                    q_temp = max(0.55, min(1.00, float(params.get("qwen_temp", 0.72))))
+                    q_top_p = max(0.70, min(1.00, float(params.get("qwen_top_p", 0.88))))
+                    raw_style = str(params.get("qwen_instruct", "calm")).lower()
+                    if "deep" in raw_style or "soft" in raw_style or "subdued" in raw_style:
+                        style_key = "deep"
+                    elif "lively" in raw_style or "express" in raw_style:
+                        style_key = "lively"
+                    else:
+                        style_key = "calm"
 
-                ref_audio = get_qwen3_ref_audio(q_voice, style_key)
-                if ref_audio is None:
-                    raise RuntimeError("Russian reference audio unavailable for Qwen3-TTS Base")
+                    ref_audio = get_qwen3_ref_audio(q_voice, style_key)
+                    if ref_audio is None:
+                        raise RuntimeError(f"Russian reference audio unavailable for {engine_prefix}")
 
-                # Dynamic max_tokens proportional to Russian text length (~12.5 tokens/sec) prevents runaway hangs!
-                max_toks = max(24, min(260, int(len(text) * 2.4) + 24))
-                with model_lock:
-                    try:
-                        for result in model.generate(
-                            text=text,
-                            ref_audio=ref_audio,
-                            lang_code="russian",
-                            temperature=q_temp,
-                            top_p=q_top_p,
-                            repetition_penalty=1.08,
-                            max_tokens=max_toks,
-                            stream=True,
-                            streaming_interval=0.45,
-                        ):
-                            audio_np = np.asarray(result.audio, dtype=np.float32).reshape(-1)
-                            if audio_np.size > 0:
-                                pcm16 = np.clip(audio_np * 32767.0, -32768.0, 32767.0).astype("<i2").tobytes()
-                                self.wfile.write(pcm16)
-                                self.wfile.flush()
-                    finally:
-                        if mx is not None:
-                            mx.clear_cache()
-                return
+                    max_toks = max(24, min(260, int(len(text) * 2.4) + 24))
+                    model_sr = int(getattr(model, "sample_rate", 24000) or 24000)
+
+                    with model_lock:
+                        try:
+                            if engine_prefix in ("qwen3", "qwen3_17b"):
+                                gen = model.generate(
+                                    text=text,
+                                    ref_audio=ref_audio,
+                                    lang_code="russian",
+                                    temperature=q_temp,
+                                    top_p=q_top_p,
+                                    repetition_penalty=1.08,
+                                    max_tokens=max_toks,
+                                    stream=True,
+                                    streaming_interval=0.45,
+                                )
+                            elif engine_prefix == "chatterbox":
+                                gen = model.generate(
+                                    text=text,
+                                    ref_audio=ref_audio,
+                                    lang_code="ru",
+                                    temperature=q_temp,
+                                    exaggeration=0.35,
+                                    cfg_weight=0.5,
+                                    max_tokens=max_toks * 2,
+                                    stream=True,
+                                    streaming_interval=0.6,
+                                )
+                            elif engine_prefix == "fish":
+                                gen = model.generate(
+                                    text=text,
+                                    ref_audio=ref_audio,
+                                    ref_text=QWEN3_REF_TEXT,
+                                    temperature=q_temp,
+                                    top_p=q_top_p,
+                                    max_tokens=max_toks * 2,
+                                    stream=True,
+                                    streaming_interval=0.45,
+                                )
+                            elif engine_prefix == "voxcpm":
+                                gen = model.generate(
+                                    text=text,
+                                    ref_audio=ref_audio,
+                                    ref_text=QWEN3_REF_TEXT,
+                                    inference_timesteps=10,
+                                    cfg_value=2.0,
+                                    max_tokens=max_toks * 2,
+                                )
+                            else:
+                                raise RuntimeError(f"Unsupported MLX engine: {engine_prefix}")
+
+                            for result in gen:
+                                audio_np = np.asarray(result.audio, dtype=np.float32).reshape(-1)
+                                chunk_sr = int(getattr(result, "sample_rate", model_sr) or model_sr)
+                                if audio_np.size > 0:
+                                    if chunk_sr != 24000:
+                                        audio_np = resample_to_24k(audio_np, chunk_sr)
+                                    pcm16 = np.clip(audio_np * 32767.0, -32768.0, 32767.0).astype("<i2").tobytes()
+                                    self.wfile.write(pcm16)
+                                    self.wfile.flush()
+                        finally:
+                            if mx is not None:
+                                mx.clear_cache()
+                    return
         except Exception as e:
             print(f"Stream synthesis error ({speaker}): {e}", file=sys.stderr)
 

@@ -576,6 +576,22 @@ public final class AppState: ObservableObject, CaptureManagerDelegate, TTSEngine
     public func applyQwen3Preset() {
         settings.applyQwen3Preset()
     }
+
+    public func applyQwen3_17BPreset() {
+        settings.applyQwen3_17BPreset()
+    }
+
+    public func applyChatterboxPreset() {
+        settings.applyChatterboxPreset()
+    }
+
+    public func applyFishPreset() {
+        settings.applyFishPreset()
+    }
+
+    public func applyVoxCPMPreset() {
+        settings.applyVoxCPMPreset()
+    }
     
     public func testVoice(role: TTSEngine.RoleType, customText: String? = nil) {
         ttsEngine.testRole(role, customText: customText)

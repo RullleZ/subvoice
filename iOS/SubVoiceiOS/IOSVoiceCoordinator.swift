@@ -589,17 +589,21 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
     }
 
     private func ensureGeminiVoiceIDs() {
-        if !femaleVoiceID.hasPrefix("gemini:") {
+        let validFemale: Set<String> = ["gemini:Kore", "gemini:Aoede", "gemini:Leda"]
+        let validMale: Set<String> = ["gemini:Puck", "gemini:Charon", "gemini:Fenrir"]
+        let validNarrator: Set<String> = ["gemini:Charon", "gemini:Orus", "gemini:Algenib"]
+
+        if !validFemale.contains(femaleVoiceID) {
             let saved = UserDefaults.standard.string(forKey: "ios_lastGeminiFemaleVoiceID") ?? ""
-            femaleVoiceID = saved.hasPrefix("gemini:") ? saved : "gemini:Kore"
+            femaleVoiceID = validFemale.contains(saved) ? saved : "gemini:Kore"
         }
-        if !maleVoiceID.hasPrefix("gemini:") {
+        if !validMale.contains(maleVoiceID) {
             let saved = UserDefaults.standard.string(forKey: "ios_lastGeminiMaleVoiceID") ?? ""
-            maleVoiceID = saved.hasPrefix("gemini:") ? saved : "gemini:Puck"
+            maleVoiceID = validMale.contains(saved) ? saved : "gemini:Puck"
         }
-        if !narratorVoiceID.hasPrefix("gemini:") {
+        if !validNarrator.contains(narratorVoiceID) {
             let saved = UserDefaults.standard.string(forKey: "ios_lastGeminiNarratorVoiceID") ?? ""
-            narratorVoiceID = saved.hasPrefix("gemini:") ? saved : "gemini:Charon"
+            narratorVoiceID = validNarrator.contains(saved) ? saved : "gemini:Charon"
         }
     }
 

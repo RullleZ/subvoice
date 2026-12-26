@@ -158,10 +158,13 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:svetlana", name: "Светлана (Edge Neural Стриминг)", engine: "Edge", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "qwen3:serena", name: "Русский женский (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "qwen3_17b:female", name: "Русский женский (Qwen3 1.7B 8-bit MLX)", engine: "Qwen3 1.7B", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "chatterbox:female", name: "Русский женский (Chatterbox Multilingual MLX)", engine: "Chatterbox", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "fish:female", name: "Русский женский (Fish Drama 3 4-bit MLX)", engine: "Fish", gender: "Женский", isEnhanced: true),
+            VoiceOption(id: "voxcpm:female", name: "Русский женский (VoxCPM2 8-bit MLX)", engine: "VoxCPM2", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "gemini:Kore", name: "Коре (Gemini • Все модели • Выразительный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "gemini:Aoede", name: "Аэда (Gemini • Все модели • Бархатный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "gemini:Leda", name: "Леда (Gemini • Все модели • Мягкий)", engine: "Gemini", gender: "Женский", isEnhanced: true),
-            VoiceOption(id: "gemini:Despina", name: "Деспина (Gemini Live Плавный)", engine: "Gemini", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "silero:v5:xenia", name: "Ксения (Silero v5.4 Студийный 48kHz)", engine: "Silero", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "silero:v5:baya", name: "Бая (Silero v5.4 HD 48kHz)", engine: "Silero", gender: "Женский", isEnhanced: true),
             VoiceOption(id: "silero:piper:irina", name: "Ирина (Piper Нейросеть)", engine: "Piper", gender: "Женский", isEnhanced: true),
@@ -199,11 +202,13 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:dmitry", name: "Дмитрий (Edge Neural Стриминг)", engine: "Edge", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "qwen3:ryan", name: "Русский мужской (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "qwen3_17b:male", name: "Русский мужской (Qwen3 1.7B 8-bit MLX)", engine: "Qwen3 1.7B", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "chatterbox:male", name: "Русский мужской (Chatterbox Multilingual MLX)", engine: "Chatterbox", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "fish:male", name: "Русский мужской (Fish Drama 3 4-bit MLX)", engine: "Fish", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "voxcpm:male", name: "Русский мужской (VoxCPM2 8-bit MLX)", engine: "VoxCPM2", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Puck", name: "Пак (Gemini • Все модели • Живой дубляж)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Charon", name: "Харон (Gemini • Все модели • Кинематографичный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "gemini:Fenrir", name: "Фенрир (Gemini • Все модели • Напористый)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Enceladus", name: "Энцелад (Gemini Live Уверенный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Algenib", name: "Алгениб (Gemini Live Характерный)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:v5:aidar", name: "Айдар (Silero v5.4 Студийный 48kHz)", engine: "Silero", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:piper:dmitri", name: "Дмитрий (Piper Аудиокнига)", engine: "Piper", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:piper:denis", name: "Денис (Piper Нейросеть)", engine: "Piper", gender: "Мужской", isEnhanced: true),
@@ -240,10 +245,13 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         var options: [VoiceOption] = [
             VoiceOption(id: "edge:dmitry", name: "Дмитрий (Edge Neural Стриминг)", engine: "Edge", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "qwen3:ryan", name: "Русский мужской (Qwen3 0.6B 8-bit MLX)", engine: "Qwen3", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Charon", name: "Харон (Gemini Live Диктор)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Puck", name: "Пак (Gemini Live)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Enceladus", name: "Энцелад (Gemini Live)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
-            VoiceOption(id: "gemini:Algenib", name: "Алгениб (Gemini Live)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "qwen3_17b:male", name: "Русский диктор (Qwen3 1.7B 8-bit MLX)", engine: "Qwen3 1.7B", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "chatterbox:male", name: "Русский диктор (Chatterbox Multilingual MLX)", engine: "Chatterbox", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "fish:male", name: "Русский диктор (Fish Drama 3 4-bit MLX)", engine: "Fish", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "voxcpm:male", name: "Русский диктор (VoxCPM2 8-bit MLX)", engine: "VoxCPM2", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "gemini:Charon", name: "Харон (Gemini • Все модели • Кинематографичный диктор)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "gemini:Orus", name: "Орус (Gemini • Все модели • Чёткий диктор)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
+            VoiceOption(id: "gemini:Algenib", name: "Алгениб (Gemini • Все модели • Характерный диктор)", engine: "Gemini", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:piper:dmitri", name: "Дмитрий (Piper Аудиокнига)", engine: "Piper", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:v5:aidar", name: "Айдар (Silero v5.4 HD 48kHz)", engine: "Silero", gender: "Мужской", isEnhanced: true),
             VoiceOption(id: "silero:piper:denis", name: "Денис (Piper Нейросеть)", engine: "Piper", gender: "Мужской", isEnhanced: true),
@@ -694,7 +702,8 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         let streamState = StreamPlaybackState()
         let geminiVoice = voiceID.hasPrefix("gemini:") ? String(voiceID.dropFirst(7)) : nil
         let sileroSpk = voiceID.hasPrefix("silero:") ? String(voiceID.dropFirst(7)) : nil
-        let localStreamSpk = (voiceID.hasPrefix("edge:") || voiceID.hasPrefix("qwen3:")) ? voiceID : nil
+        let localStreamPrefixes = ["edge:", "qwen3:", "qwen3_17b:", "chatterbox:", "fish:", "voxcpm:"]
+        let localStreamSpk = localStreamPrefixes.contains(where: { voiceID.hasPrefix($0) }) ? voiceID : nil
         let directEdgeVoiceID: String? = {
 #if os(iOS)
             return voiceID.hasPrefix("edge:") ? voiceID : nil

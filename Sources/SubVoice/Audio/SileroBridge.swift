@@ -103,7 +103,7 @@ public actor SileroBridge {
         }
         
         let ver = await checkHealthVersion()
-        if ver >= 4 {
+        if ver >= 5 {
             isServerConfirmedReady = true
             return
         }
@@ -280,7 +280,7 @@ public actor SileroBridge {
         var req = URLRequest(url: serverURL.appendingPathComponent("synthesize_stream"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 120.0
+        req.timeoutInterval = 300.0
         req.assumesHTTP3Capable = false
         
         let payload: [String: Any] = [

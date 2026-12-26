@@ -104,8 +104,58 @@ public struct VoicesSettingsView: View {
                             .buttonStyle(.borderedProminent)
                             .tint(settings.femaleVoiceID.starts(with: "com.apple.") ? .gray : .secondary.opacity(0.3))
                         }
-                        
-                        Text("⚡ Для игры без лимитов и с нулевой задержкой (20 мс) выбирайте Silero v5. Edge TTS и Qwen3 MLX работают со стримингом без API-ключа.")
+
+                        HStack(spacing: 8) {
+                            Button {
+                                appState.applyQwen3_17BPreset()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "brain.head.profile")
+                                    Text("Qwen3 1.7B")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(settings.femaleVoiceID.starts(with: "qwen3_17b:") ? .indigo : .secondary.opacity(0.3))
+
+                            Button {
+                                appState.applyChatterboxPreset()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "waveform.and.mic")
+                                    Text("Chatterbox")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(settings.femaleVoiceID.starts(with: "chatterbox:") ? .pink : .secondary.opacity(0.3))
+
+                            Button {
+                                appState.applyFishPreset()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "theatermasks.fill")
+                                    Text("Fish Drama 3")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(settings.femaleVoiceID.starts(with: "fish:") ? .cyan : .secondary.opacity(0.3))
+
+                            Button {
+                                appState.applyVoxCPMPreset()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "waveform.circle.fill")
+                                    Text("VoxCPM2")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(settings.femaleVoiceID.starts(with: "voxcpm:") ? .mint : .secondary.opacity(0.3))
+                        }
+
+                        Text("⚡ Первая озвучка новой MLX-модели скачает веса с HuggingFace (0.6–2 ГБ) и прогреет Metal. В RAM держится только 1 активная MLX-модель.")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     }

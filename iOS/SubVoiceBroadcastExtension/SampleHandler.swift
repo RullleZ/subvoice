@@ -15,11 +15,12 @@ private struct OCRConfigPayload: Decodable {
 
 final class SampleHandler: RPBroadcastSampleHandler {
     private var lastOCRTime: TimeInterval = 0
-    private let minOCRInterval: TimeInterval = 0.35
+    private let minOCRInterval: TimeInterval = 0.22
     private var isProcessingFrame = false
     private var lastSentText: String = ""
     private var pendingCandidateText: String = ""
     private var pendingCandidateHits: Int = 0
+    private var emptyFrameStreak: Int = 0
     private var flip180ByRawOrientation: [UInt32: Bool] = [:]
 
     // Default: narrow bottom-center subtitle strip (avoids corner HUD/buttons)
@@ -153,27 +154,54 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
         }
 
-        guard let result = best, result.avgConfidence >= 0.52 else {
+        guard let result = best, result.avgConfidence >= 0.48 else {
             pendingCandidateText = ""
             pendingCandidateHits = 0
+            emptyFrameStreak += 1
+            // Reset lastSentText after 2 empty frames (~0.44s) so repeated phrases later in the scene aren't skipped
+            if emptyFrameStreak >= 2 {
+                lastSentText = ""
+            }
             return
         }
+        emptyFrameStreak = 0
         guard isLikelySubtitle(result.text, requireCyrillic: requireCyrillic) else { return }
         guard result.text != lastSentText else { return }
 
-        // Require at least 2 consecutive matching frames (~0.7s) or high confidence (>= 0.80)
-        // to filter out single-frame HUD flashes and transition artifacts
-        if result.text == pendingCandidateText {
+        // Accept either high confidence (>= 0.72) immediately OR 2 matching/near-matching consecutive frames (~0.44s)
+        // so 1-letter OCR jitter never drops a fast subtitle!
+        if result.text == pendingCandidateText || areNearlyEqual(result.text, pendingCandidateText) {
             pendingCandidateHits += 1
+            if result.text.count >= pendingCandidateText.count {
+                pendingCandidateText = result.text
+            }
         } else {
             pendingCandidateText = result.text
             pendingCandidateHits = 1
         }
 
-        if result.avgConfidence >= 0.80 || pendingCandidateHits >= 2 {
-            lastSentText = result.text
-            sendTextToMainApp(result.text)
+        if result.avgConfidence >= 0.72 || pendingCandidateHits >= 2 {
+            let toSend = pendingCandidateText.isEmpty ? result.text : pendingCandidateText
+            lastSentText = toSend
+            pendingCandidateText = ""
+            pendingCandidateHits = 0
+            sendTextToMainApp(toSend)
         }
+    }
+
+    private func areNearlyEqual(_ a: String, _ b: String) -> Bool {
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        let la = a.lowercased()
+        let lb = b.lowercased()
+        if la == lb { return true }
+        if la.hasPrefix(lb) || lb.hasPrefix(la) {
+            return min(la.count, lb.count) >= 4
+        }
+        let setA = Set(la.split { !$0.isLetter })
+        let setB = Set(lb.split { !$0.isLetter })
+        guard !setA.isEmpty, !setB.isEmpty else { return false }
+        let overlap = Double(setA.intersection(setB).count) / Double(max(setA.count, setB.count))
+        return overlap >= 0.75
     }
 
     private func isLikelySubtitle(_ text: String, requireCyrillic: Bool) -> Bool {
@@ -190,7 +218,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 digitCount += 1
             }
         }
-        if letterCount < 3 { return false }
+        if letterCount < 2 { return false }
         if digitCount > letterCount { return false }
         if requireCyrillic && cyrillicCount < 2 { return false }
         return true

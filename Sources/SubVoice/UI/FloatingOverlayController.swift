@@ -420,7 +420,7 @@ public struct FloatingOverlayView: View {
                     }
                 }
                 
-                // Row 3: Quick Model Switcher (6 Engines in 2x3 grid)
+                // Row 3: Quick Model Switcher (10 Engines)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                     modelPill("🔥 Silero", active: settings.femaleVoiceID.starts(with: "silero:v5:"), tint: .orange) {
                         appState.applySileroPreset()
@@ -428,8 +428,20 @@ public struct FloatingOverlayView: View {
                     modelPill("☁️ Edge", active: settings.femaleVoiceID.starts(with: "edge:"), tint: .teal) {
                         appState.applyEdgePreset()
                     }
-                    modelPill("🧠 Qwen3", active: settings.femaleVoiceID.starts(with: "qwen3:"), tint: .indigo) {
+                    modelPill("🧠 Qwen 0.6B", active: settings.femaleVoiceID.starts(with: "qwen3:"), tint: .indigo) {
                         appState.applyQwen3Preset()
+                    }
+                    modelPill("🧠 Qwen 1.7B", active: settings.femaleVoiceID.starts(with: "qwen3_17b:"), tint: .indigo) {
+                        appState.applyQwen3_17BPreset()
+                    }
+                    modelPill("🎭 Fish 3", active: settings.femaleVoiceID.starts(with: "fish:"), tint: .cyan) {
+                        appState.applyFishPreset()
+                    }
+                    modelPill("🎙️ Chatter", active: settings.femaleVoiceID.starts(with: "chatterbox:"), tint: .pink) {
+                        appState.applyChatterboxPreset()
+                    }
+                    modelPill("🔊 VoxCPM2", active: settings.femaleVoiceID.starts(with: "voxcpm:"), tint: .mint) {
+                        appState.applyVoxCPMPreset()
                     }
                     modelPill("🎙️ Piper", active: settings.femaleVoiceID.starts(with: "silero:piper:"), tint: .purple) {
                         appState.applyPiperPreset()
@@ -468,7 +480,11 @@ public struct FloatingOverlayView: View {
     
     @ViewBuilder
     private var contextualTuningView: some View {
-        if settings.femaleVoiceID.starts(with: "qwen3:") {
+        if settings.femaleVoiceID.starts(with: "qwen3:") ||
+           settings.femaleVoiceID.starts(with: "qwen3_17b:") ||
+           settings.femaleVoiceID.starts(with: "chatterbox:") ||
+           settings.femaleVoiceID.starts(with: "fish:") ||
+           settings.femaleVoiceID.starts(with: "voxcpm:") {
             VStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Text("Temp:")
@@ -699,7 +715,11 @@ public struct MenuBarTrayView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                 trayModelBtn("🔥 Silero", active: settings.femaleVoiceID.starts(with: "silero:v5:"), tint: .orange) { appState.applySileroPreset() }
                 trayModelBtn("☁️ Edge", active: settings.femaleVoiceID.starts(with: "edge:"), tint: .teal) { appState.applyEdgePreset() }
-                trayModelBtn("🧠 Qwen3", active: settings.femaleVoiceID.starts(with: "qwen3:"), tint: .indigo) { appState.applyQwen3Preset() }
+                trayModelBtn("🧠 Qwen 0.6B", active: settings.femaleVoiceID.starts(with: "qwen3:"), tint: .indigo) { appState.applyQwen3Preset() }
+                trayModelBtn("🧠 Qwen 1.7B", active: settings.femaleVoiceID.starts(with: "qwen3_17b:"), tint: .indigo) { appState.applyQwen3_17BPreset() }
+                trayModelBtn("🎭 Fish 3", active: settings.femaleVoiceID.starts(with: "fish:"), tint: .cyan) { appState.applyFishPreset() }
+                trayModelBtn("🎙️ Chatter", active: settings.femaleVoiceID.starts(with: "chatterbox:"), tint: .pink) { appState.applyChatterboxPreset() }
+                trayModelBtn("🔊 VoxCPM2", active: settings.femaleVoiceID.starts(with: "voxcpm:"), tint: .mint) { appState.applyVoxCPMPreset() }
                 trayModelBtn("🎙️ Piper", active: settings.femaleVoiceID.starts(with: "silero:piper:"), tint: .purple) { appState.applyPiperPreset() }
                 trayModelBtn("✨ Gemini", active: settings.femaleVoiceID.starts(with: "gemini:"), tint: .blue) { appState.applyGeminiPreset() }
                 trayModelBtn("🍏 macOS", active: settings.femaleVoiceID.starts(with: "com.apple."), tint: .gray) { appState.applyStandardPreset() }

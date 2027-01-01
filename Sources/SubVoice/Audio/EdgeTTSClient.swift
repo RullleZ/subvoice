@@ -16,8 +16,8 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
 
     private override init() {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 12.0
-        cfg.timeoutIntervalForResource = 25.0
+        cfg.timeoutIntervalForRequest = 5.0
+        cfg.timeoutIntervalForResource = 8.0
         cfg.waitsForConnectivity = false
         self.urlSession = URLSession(configuration: cfg)
 
@@ -67,7 +67,7 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
 
         var lastError: Error?
         var adjustedClock = false
-        for attempt in 0..<3 {
+        for attempt in 0..<2 {
             do {
                 let mp3 = try await fetchMP3Audio(
                     text: trimmed,
@@ -85,8 +85,8 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
                 throw EdgeTTSError.httpError(statusCode: code, serverDate: dateHeader)
             } catch {
                 lastError = error
-                if attempt < 2 {
-                    try? await Task.sleep(nanoseconds: 150_000_000)
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
                 }
             }
         }
@@ -107,6 +107,8 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
         }
 
         var request = URLRequest(url: url)
+        request.timeoutInterval = 5.0
+        request.assumesHTTP3Capable = false
         request.setValue("chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold", forHTTPHeaderField: "Origin")
         request.setValue("no-cache", forHTTPHeaderField: "Pragma")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
@@ -117,9 +119,14 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue("muid=\(EdgeTTSDRM.generateMUID());", forHTTPHeaderField: "Cookie")
 
-        let task = urlSession.webSocketTask(with: request)
+        let openDelegate = EdgeWSOpenDelegate()
+        let wsSession = URLSession(configuration: urlSession.configuration, delegate: openDelegate, delegateQueue: nil)
+        let task = wsSession.webSocketTask(with: request)
         task.resume()
-        defer { task.cancel(with: .normalClosure, reason: nil) }
+        defer {
+            task.cancel(with: .normalClosure, reason: nil)
+            wsSession.invalidateAndCancel()
+        }
 
         let timestamp = Self.makeEdgeTimestamp()
         let speechConfig =
@@ -129,6 +136,7 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
             "{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"true\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
 
         do {
+            try await openDelegate.waitForOpen(timeoutSeconds: 4.5)
             try await task.send(.string(speechConfig))
 
             let escapedText = Self.escapeXML(text)
@@ -197,6 +205,65 @@ public final class EdgeTTSClient: NSObject, @unchecked Sendable {
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&apos;")
+    }
+}
+
+private final class EdgeWSOpenDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var openCont: CheckedContinuation<Void, Error>?
+    private var isOpened = false
+    private var failureError: Error?
+
+    func waitForOpen(timeoutSeconds: TimeInterval) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            lock.lock()
+            if isOpened {
+                lock.unlock()
+                cont.resume()
+                return
+            }
+            if let err = failureError {
+                lock.unlock()
+                cont.resume(throwing: err)
+                return
+            }
+            openCont = cont
+            lock.unlock()
+
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
+                self?.finish(with: EdgeTTSError.connectionFailed("Таймаут подключения к Edge TTS"))
+            }
+        }
+    }
+
+    private func finish(with error: Error?) {
+        lock.lock()
+        if error == nil {
+            isOpened = true
+        } else if failureError == nil {
+            failureError = error
+        }
+        let cont = openCont
+        openCont = nil
+        lock.unlock()
+        if let err = error {
+            cont?.resume(throwing: err)
+        } else {
+            cont?.resume()
+        }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        finish(with: nil)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let http = task.response as? HTTPURLResponse, http.statusCode != 101 {
+            let serverDate = http.value(forHTTPHeaderField: "Date")
+            finish(with: EdgeTTSError.httpError(statusCode: http.statusCode, serverDate: serverDate))
+            return
+        }
+        finish(with: error ?? EdgeTTSError.connectionFailed("Соединение Edge TTS закрыто"))
     }
 }
 

@@ -31,6 +31,8 @@ targets:
       - path: ../Sources/SubVoice/Core/SubtitleStabilizer.swift
       - path: ../Sources/SubVoice/Core/Deduplicator.swift
       - path: ../Sources/SubVoice/Core/SpeechCleaner.swift
+      - path: ../Sources/SubVoice/Core/RussianPronunciationFixer.swift
+      - path: ../Sources/SubVoice/Core/MacBridgeClient.swift
       - path: ../Sources/SubVoice/App/AppSettings.swift
       - path: ../Sources/SubVoice/Audio/VoiceRoles.swift
       - path: ../Sources/SubVoice/Audio/SpatialAudioPlayer.swift

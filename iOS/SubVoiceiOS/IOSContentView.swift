@@ -43,7 +43,7 @@ struct IOSContentView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Захват экрана (ReplayKit)") {
+                Section {
                     HStack(spacing: 16) {
                         BroadcastPickerView(
                             preferredExtension: extensionBundleID,
@@ -83,9 +83,23 @@ struct IOSContentView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(coordinator.isVoiceoverPaused ? .green : .orange)
+                } header: {
+                    HStack {
+                        Text("Захват экрана (ReplayKit)")
+                        Spacer()
+                        InfoHintButton(
+                            title: "Захват экрана (ReplayKit)",
+                            text: """
+1. Нажми круглую иконку трансляции → выбери SubVoice → «Начать вещание».
+2. Сверни SubVoice и открой игру.
+3. Оставь включённым Keep-Alive, чтобы iOS не усыпляла озвучку в фоне.
+4. Для iOS 18+ можно добавить кнопки «Старт / Пауза / Стоп SubVoice» прямо в Пункт управления.
+"""
+                        )
+                    }
                 }
 
-                Section("Зона субтитров и фильтр HUD") {
+                Section {
                     Toggle("Только русские субтитры", isOn: $coordinator.cyrillicOnly)
                     Toggle("Только диалоги (имя / статус с двоеточием)", isOn: $coordinator.requireSpeakerColon)
 
@@ -209,9 +223,23 @@ struct IOSContentView: View {
                             .font(.caption)
                         Slider(value: $coordinator.roiWidth, in: 0.20...1.0, step: 0.05)
                     }
+                } header: {
+                    HStack {
+                        Text("Зона субтитров и фильтр HUD")
+                        Spacer()
+                        InfoHintButton(
+                            title: "Зона субтитров (ROI) и фильтр",
+                            text: """
+• Перетащи зелёную рамку прямо на место, где игра показывает субтитры — текст за пределами рамки игнорируется.
+• Можно загрузить скриншот игры как фон, чтобы точно прицелиться.
+• «Только русские» отсеивает английские вывески и номера.
+• «Только диалоги» отсеивает HUD без двоеточия (если в игре нет имён персонажей перед репликой — выключи).
+"""
+                        )
+                    }
                 }
 
-                Section("Озвучка (Быстрое переключение голосов)") {
+                Section {
                     Picker(
                         "Движок",
                         selection: Binding(
@@ -315,7 +343,7 @@ struct IOSContentView: View {
                             .foregroundStyle(.orange)
                     }
 
-                    if coordinator.useGemini || coordinator.enginePreset == .gemini || coordinator.aiRephraseEnabled {
+                    if coordinator.useGemini || coordinator.enginePreset == .gemini || (coordinator.aiRephraseEnabled && coordinator.aiRephraseProvider == .gemini) {
                         SecureField("Gemini API Key (для TTS и перефразирования)", text: $coordinator.geminiApiKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -326,7 +354,6 @@ struct IOSContentView: View {
                             Text("gemini-live-1 (Live 1 • New)").tag("gemini-live-1")
                             Text("gemini-3.8-live (LiveDub WS)").tag("gemini-3.8-live")
                             Text("gemini-3.8-live-extended-thinking").tag("gemini-3.8-live-extended-thinking")
-                            Text("gemini-4-live (Paid)").tag("gemini-4-live")
                             Text("gemini-3.1-flash-tts-preview (до 30.01.27)").tag("gemini-3.1-flash-tts-preview")
                             Text("gemini-2.5-flash-preview-tts (до 30.01.27)").tag("gemini-2.5-flash-preview-tts")
                             Text("gemini-2.5-pro-preview-tts (до 30.01.27)").tag("gemini-2.5-pro-preview-tts")
@@ -355,9 +382,22 @@ struct IOSContentView: View {
                                 .foregroundStyle(coordinator.geminiTestStatus.hasPrefix("✅") ? .green : .orange)
                         }
                     }
+                } header: {
+                    HStack {
+                        Text("Озвучка (Быстрое переключение голосов)")
+                        Spacer()
+                        InfoHintButton(
+                            title: "Движки и голоса",
+                            text: """
+• 🍏 iOS — работает офлайн без интернета и лимитов. Для лучших ударений скачай «Улучшенные» голоса в Настройках iOS → Универсальный доступ → Устный контент → Голоса → Русский.
+• ☁️ Edge — бесплатные нейронные голоса Светлана и Дмитрий без ключа (нужен интернет).
+• ✨ Gemini — нужен ключ Google AI Studio. При лимите 429 включается каскад моделей с cooldown 90 с.
+"""
+                        )
+                    }
                 }
 
-                Section("Очередь и режимы озвучки") {
+                Section {
                     Picker("Режим дикторов", selection: $coordinator.multiSpeakerMode) {
                         ForEach(MultiSpeakerMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -374,9 +414,21 @@ struct IOSContentView: View {
                             Slider(value: $coordinator.stereoPanWidth, in: 0.2...1.0, step: 0.05)
                         }
                     }
+                } header: {
+                    HStack {
+                        Text("Очередь и режимы озвучки")
+                        Spacer()
+                        InfoHintButton(
+                            title: "Очередь и режимы",
+                            text: """
+• «Последовательно» — реплики идут строго друг за другом без перебивания.
+• «Параллельно» — мужской и женский персонажи могут говорить одновременно с разделением по стерео-панораме (лево/право).
+"""
+                        )
+                    }
                 }
 
-                Section("Фильтр мата и перефразирование") {
+                Section {
                     Toggle("Смягчать мат", isOn: $coordinator.softenProfanity)
                     if coordinator.softenProfanity {
                         Picker("Сила фильтрации", selection: $coordinator.profanityFilterLevel) {
@@ -386,18 +438,122 @@ struct IOSContentView: View {
                         }
                     }
 
-                    Toggle("AI-перефразирование (Gemini)", isOn: $coordinator.aiRephraseEnabled)
+                    Toggle("AI-перефразирование и омографы", isOn: $coordinator.aiRephraseEnabled)
                     if coordinator.aiRephraseEnabled {
+                        Picker("Провайдер ИИ", selection: $coordinator.aiRephraseProvider) {
+                            ForEach(AIRephraseProvider.allCases) { prov in
+                                Text(prov.displayName).tag(prov)
+                            }
+                        }
                         Picker("Сила перефразирования", selection: $coordinator.aiRephraseStrength) {
                             ForEach(AIRephraseStrength.allCases) { strength in
                                 Text(strength.displayName).tag(strength)
                             }
                         }
-                        if coordinator.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("Для перефразирования укажи Gemini API Key выше.")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Таймаут ИИ: \(String(format: "%.1f с", coordinator.aiRephraseTimeoutSeconds)) (если не успел — сразу оригинал)")
+                                .font(.caption)
+                            Slider(value: $coordinator.aiRephraseTimeoutSeconds, in: 0.4...3.0, step: 0.1)
+                        }
+                        if coordinator.aiRephraseProvider == .openaiCompatible {
+                            TextField("Base URL (например http://192.168.1.10:1234/v1)", text: $coordinator.aiRephraseBaseURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            TextField("Модель (например google/gemma-4-e4b)", text: $coordinator.aiRephraseCustomModel)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            SecureField("API Key (пусто для LM Studio / Ollama)", text: $coordinator.aiRephraseCustomApiKey)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button {
+                                coordinator.testCustomLLMConnection()
+                            } label: {
+                                HStack {
+                                    if coordinator.isTestingCustomLLM {
+                                        ProgressView()
+                                    }
+                                    Text(coordinator.isTestingCustomLLM ? "Проверка LLM..." : "Проверить подключение к LLM")
+                                }
+                            }
+                            .disabled(coordinator.isTestingCustomLLM)
+                            if !coordinator.customLLMTestStatus.isEmpty {
+                                Text(coordinator.customLLMTestStatus)
+                                    .font(.caption)
+                                    .foregroundStyle(coordinator.customLLMTestStatus.hasPrefix("✅") ? .green : .orange)
+                            }
+
+                            Divider()
+
+                            Text("Управление сервером на Mac (Mac Bridge)")
+                                .font(.caption.bold())
+                            TextField("URL моста (авто: \(coordinator.resolvedMacBridgeURL()))", text: $coordinator.macBridgeURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            SecureField("Токен Mac Bridge (опционально)", text: $coordinator.macBridgeToken)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            HStack(spacing: 8) {
+                                Button("Запустить") {
+                                    coordinator.controlMacLLM(action: "start")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.green)
+                                .disabled(coordinator.isBusyMacBridge)
+
+                                Button("Остановить") {
+                                    coordinator.controlMacLLM(action: "stop")
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.red)
+                                .disabled(coordinator.isBusyMacBridge)
+
+                                Button("Тест моста") {
+                                    coordinator.checkMacBridge()
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(coordinator.isBusyMacBridge)
+                            }
+                            if !coordinator.macBridgeStatus.isEmpty {
+                                Text(coordinator.macBridgeStatus)
+                                    .font(.caption)
+                                    .foregroundStyle(coordinator.macBridgeStatus.hasPrefix("✅") ? .green : .orange)
+                            }
+                        } else if coordinator.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Для перефразирования через Gemini укажи API Key выше.")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Словарь произношений (офлайн, 0 мс)")
+                            .font(.subheadline)
+                        Text("Офлайн «ё»-фикатор и IPA для частых ударений работают всегда. Свои замены (по 1 на строку): «слово = как читать» или «слово = /ipa/».")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        TextEditor(text: $coordinator.customPronunciationDict)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(minHeight: 72)
+                    }
+                } header: {
+                    HStack {
+                        Text("Фильтр мата, ИИ и ударения")
+                        Spacer()
+                        InfoHintButton(
+                            title: "ИИ-перефразирование и ударения",
+                            text: """
+1. Gemini API — использует ключ Google AI Studio из секции «Озвучка».
+2. Локальная / Своя LLM (LM Studio, Ollama, Groq, OpenRouter):
+   • В LM Studio на Mac запусти Local Server и включи «Serve on Local Network».
+   • Base URL для iPhone: http://<IP-твоего-Mac>:1234/v1
+   • Для Ollama: http://<IP-компьютера>:11434/v1
+   • API Key оставь пустым для локального сервера.
+   • Нажми «Проверить подключение к LLM».
+3. Таймаут ИИ (по умолчанию 1.0 с): если модель не успела — сразу озвучится оригинал без задержки.
+4. Словарь произношений работает офлайн (0 мс):
+   • «слово = как читать» или «слово = /ipa/».
+"""
+                        )
                     }
                 }
 
@@ -464,6 +620,29 @@ struct IOSContentView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct InfoHintButton: View {
+    let title: String
+    let text: String
+    @State private var showAlert = false
+
+    var body: some View {
+        Button {
+            showAlert = true
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.body)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Справка: \(title)")
+        .alert(title, isPresented: $showAlert) {
+            Button("Понятно", role: .cancel) {}
+        } message: {
+            Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 }

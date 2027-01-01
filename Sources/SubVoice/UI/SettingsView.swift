@@ -25,7 +25,18 @@ public struct VoicesSettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 
                 // Quick Presets Bar
-                GroupBox(label: Label("Пресеты движков озвучки", systemImage: "sparkles")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Пресеты движков озвучки", systemImage: "sparkles")
+                    InfoHintButton(
+                        title: "Пресеты движков озвучки",
+                        text: """
+• Silero v5 / Piper — локально, 20–50 мс, без интернета и лимитов (лучшие для активных игр).
+• Qwen3 0.6B / 1.7B, Fish Drama 3, Chatterbox, VoxCPM2 — тяжёлые MLX-модели на Apple Silicon. При первом выборе скачиваются с HuggingFace (0.6–2 ГБ). В памяти всегда держится только 1 MLX-модель.
+• Edge TTS — облачный нейронный голос без ключа.
+• Gemini Live — облачный дубляж с каскадом моделей.
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Выберите готовый профиль голосов или настройте каждого персонажа индивидуально:")
                             .font(.caption)
@@ -163,7 +174,18 @@ public struct VoicesSettingsView: View {
                 }
                 
                 // Engine Fine-Tuning Controls (Qwen3, Edge, Silero, Piper)
-                GroupBox(label: Label("Тонкая настройка моделей (Qwen3, Edge, Silero, Piper)", systemImage: "slider.horizontal.3")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Тонкая настройка моделей (Qwen3, Edge, Silero, Piper)", systemImage: "slider.horizontal.3")
+                    InfoHintButton(
+                        title: "Тонкая настройка моделей",
+                        text: """
+• Temperature (0.55–1.00): выше — живее эмоции, ниже — стабильнее речь (ниже 0.55 может тянуть гласные).
+• Стиль голоса: «Спокойный / Глубокий / Живой» меняет эталонный референс для MLX-моделей.
+• Темп и Тон Edge — настройка просодии для Светланы и Дмитрия.
+• Пауза Silero — небольшой хвост в конце фразы, чтобы не обрезать согласные.
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 10) {
                         // Qwen3-TTS 0.6B Base 8-bit MLX
                         Text("🧠 Qwen3-TTS 0.6B 8-bit MLX (Русский дубляж)")
@@ -271,7 +293,17 @@ public struct VoicesSettingsView: View {
                 }
                 
                 // Section: Gemini Live Cloud Settings
-                GroupBox(label: Label("Облачный дубляж Gemini Live", systemImage: "bolt.fill")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Облачный дубляж Gemini Live", systemImage: "bolt.fill")
+                    InfoHintButton(
+                        title: "Gemini Live и каскад моделей",
+                        text: """
+1. Получи бесплатный ключ в Google AI Studio (aistudio.google.com) и вставь сюда.
+2. При лимите 429 или сбое SubVoice автоматически переходит к следующей модели Google с cooldown 90 с (20 с при ошибке).
+3. Все 3+3+3 голоса (Kore/Aoede/Leda, Puck/Charon/Fenrir, Charon/Orus/Algenib) есть в каждой актуальной модели.
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("Студийное качество Google AI Studio: живые человеческие интонации, естественное дыхание и микропаузы.")
@@ -361,7 +393,6 @@ public struct VoicesSettingsView: View {
                                 Text("gemini-live-1 (Live 1 • New WebSocket)").tag("gemini-live-1")
                                 Text("gemini-3.8-live (LiveDub WebSocket • ~450мс)").tag("gemini-3.8-live")
                                 Text("gemini-3.8-live-extended-thinking (Live Thinking)").tag("gemini-3.8-live-extended-thinking")
-                                Text("gemini-4-live (Live 4 • Paid)").tag("gemini-4-live")
                                 Text("gemini-3.1-flash-tts-preview (Запасная 3.1 • до 30.01.27)").tag("gemini-3.1-flash-tts-preview")
                                 Text("gemini-2.5-flash-preview-tts (Legacy 2.5 Flash • до 30.01.27)").tag("gemini-2.5-flash-preview-tts")
                                 Text("gemini-2.5-pro-preview-tts (Legacy 2.5 Pro • до 30.01.27)").tag("gemini-2.5-pro-preview-tts")
@@ -829,6 +860,11 @@ public struct CaptureZoneSettingsView: View {
     @State private var newPresetName: String = ""
     @State private var editingPresetId: UUID? = nil
     @State private var editingPresetName: String = ""
+    @State private var isTestingCustomLLM: Bool = false
+    @State private var customLLMTestStatus: String = ""
+    @State private var macBridgeToken: String = UserDefaults.standard.string(forKey: "macBridgeToken") ?? ""
+    @State private var isTestingMacBridge: Bool = false
+    @State private var macBridgeStatus: String = ""
     
     public var body: some View {
         ScrollView {
@@ -889,7 +925,16 @@ public struct CaptureZoneSettingsView: View {
                 }
                 
                 // Section 1: Interactive Screen Selection (ROI)
-                GroupBox(label: Label("Область захвата субтитров на экране", systemImage: "crop")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Область захвата субтитров на экране", systemImage: "crop")
+                    InfoHintButton(
+                        title: "Область захвата (ROI)",
+                        text: """
+Выдели прямоугольником только полосу субтитров в нижней части экрана игры.
+Всё, что находится вне рамки (миникарта, патроны, подсказки кнопок), OCR полностью игнорирует — это ускоряет распознавание и убирает ложные срабатывания.
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Настройте зону, где появляются субтитры. Это отсекает лишний текст интерфейса по краям экрана.")
                             .font(.caption)
@@ -1035,7 +1080,16 @@ public struct CaptureZoneSettingsView: View {
                 }
                 
                 // Section 3: Concurrent Multi-Speaker Handling
-                GroupBox(label: Label("Несколько говорящих одновременно", systemImage: "headphones")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Несколько говорящих одновременно", systemImage: "headphones")
+                    InfoHintButton(
+                        title: "Режим нескольких говорящих",
+                        text: """
+• «Последовательно» — каждая реплика ждёт окончания предыдущей.
+• «Стерео» — женский и мужской голоса могут звучать одновременно, разведённые по левому и правому каналу.
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Когда в субтитрах одновременно говорят два персонажа (например, Лусия и Джейсон):")
                             .font(.caption)
@@ -1073,7 +1127,18 @@ public struct CaptureZoneSettingsView: View {
                 }
                 
                 // Section 4: General Toggles
-                GroupBox(label: Label("Поведение субтитров", systemImage: "gearshape.fill")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Поведение субтитров", systemImage: "gearshape.fill")
+                    InfoHintButton(
+                        title: "ИИ-перефразирование и ударения",
+                        text: """
+• ИИ-перефразирование исправляет опечатки OCR, восстанавливает «ё» и заменяет омографы на однозначные синонимы.
+• Провайдер «Локальная / Своя LLM» работает с LM Studio (http://127.0.0.1:1234/v1), Ollama (http://127.0.0.1:11434/v1), OpenRouter, Groq и OpenAI.
+• Таймаут ИИ (по умолчанию 1.0 с): если модель не успела — сразу озвучивается оригинал.
+• Словарь произношений (0 мс, офлайн): по 1 строке «слово = замена» или «слово = /ipa/».
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle(isOn: $settings.voiceActionHintsEnabled) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -1145,15 +1210,22 @@ public struct CaptureZoneSettingsView: View {
                         
                         Toggle(isOn: $settings.aiRephraseEnabled) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("ИИ-перефразирование и естественные ударения (Gemini)")
+                                Text("ИИ-перефразирование и замена омографов")
                                     .fontWeight(.medium)
-                                Text("Перед озвучкой подготавливает фразу через Gemini Flash (~0.3–0.6 сек), чтобы она звучала естественно, с тем же смыслом.")
+                                Text("Перед озвучкой исправляет OCR, восстанавливает «ё» и заменяет слова с разным ударением через Gemini или локальную LLM (LM Studio / Ollama).")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
                         }
                         
                         if settings.aiRephraseEnabled {
+                            Picker("Провайдер ИИ:", selection: $settings.aiRephraseProvider) {
+                                ForEach(AIRephraseProvider.allCases) { prov in
+                                    Text(prov.displayName).tag(prov)
+                                }
+                            }
+                            .padding(.leading, 20)
+                            
                             Picker("Сила перефразирования:", selection: $settings.aiRephraseStrength) {
                                 ForEach(AIRephraseStrength.allCases) { strength in
                                     Text(strength.displayName).tag(strength)
@@ -1162,12 +1234,171 @@ public struct CaptureZoneSettingsView: View {
                             .pickerStyle(.segmented)
                             .padding(.leading, 20)
                             
-                            if settings.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HStack(spacing: 8) {
+                                Text("Таймаут ИИ:")
+                                    .font(.caption)
+                                    .frame(width: 90, alignment: .leading)
+                                Slider(value: $settings.aiRephraseTimeoutSeconds, in: 0.4...3.0, step: 0.1)
+                                Text(String(format: "%.1f с", settings.aiRephraseTimeoutSeconds))
+                                    .font(.caption.monospacedDigit())
+                                    .frame(width: 40, alignment: .trailing)
+                            }
+                            .padding(.leading, 20)
+                            
+                            if settings.aiRephraseProvider == .openaiCompatible {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text("Base URL:")
+                                            .font(.caption)
+                                            .frame(width: 90, alignment: .leading)
+                                        TextField("http://127.0.0.1:1234/v1", text: $settings.aiRephraseBaseURL)
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    HStack {
+                                        Text("Модель:")
+                                            .font(.caption)
+                                            .frame(width: 90, alignment: .leading)
+                                        TextField("google/gemma-4-e4b", text: $settings.aiRephraseCustomModel)
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    HStack {
+                                        Text("API Key:")
+                                            .font(.caption)
+                                            .frame(width: 90, alignment: .leading)
+                                        SecureField("Опционально (пусто для LM Studio / Ollama)", text: $settings.aiRephraseCustomApiKey)
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            isTestingCustomLLM = true
+                                            customLLMTestStatus = "Проверяю подключение..."
+                                            let url = settings.aiRephraseBaseURL
+                                            let key = settings.aiRephraseCustomApiKey
+                                            let mdl = settings.aiRephraseCustomModel
+                                            Task {
+                                                let result = await SpeechCleaner.testOpenAICompatibleConnection(
+                                                    baseURL: url,
+                                                    apiKey: key,
+                                                    model: mdl
+                                                )
+                                                await MainActor.run {
+                                                    isTestingCustomLLM = false
+                                                    customLLMTestStatus = result.message
+                                                }
+                                            }
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                if isTestingCustomLLM {
+                                                    ProgressView().controlSize(.small)
+                                                }
+                                                Text(isTestingCustomLLM ? "Проверка..." : "Проверить подключение")
+                                            }
+                                        }
+                                        .disabled(isTestingCustomLLM)
+                                        
+                                        if !customLLMTestStatus.isEmpty {
+                                            Text(customLLMTestStatus)
+                                                .font(.caption)
+                                                .foregroundColor(customLLMTestStatus.hasPrefix("✅") ? .green : .orange)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    
+                                    Divider().padding(.vertical, 2)
+                                    
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            Text("Фоновая связка с iPhone (Mac Bridge :18945)")
+                                                .font(.caption.bold())
+                                            InfoHintButton(
+                                                title: "Фоновая связка с iPhone (Mac Bridge)",
+                                                text: """
+• Устанавливает лёгкий фоновый процесс (LaunchAgent, ~12 МБ RAM, 0% CPU), который работает даже при закрытом окне SubVoice.app.
+• Позволяет с iPhone одним нажатием проверять статус, запускать и останавливать LM Studio или Ollama на Mac.
+• Токен опционален (если укажешь — впиши такой же на iPhone).
+"""
+                                            )
+                                        }
+                                        HStack {
+                                            Text("Токен:")
+                                                .font(.caption)
+                                                .frame(width: 90, alignment: .leading)
+                                            SecureField("Опционально (пусто — доступ внутри Wi-Fi)", text: $macBridgeToken)
+                                                .textFieldStyle(.roundedBorder)
+                                                .onChange(of: macBridgeToken) { _, val in
+                                                    UserDefaults.standard.set(val, forKey: "macBridgeToken")
+                                                }
+                                        }
+                                        HStack(spacing: 8) {
+                                            Button("Запустить фон") {
+                                                let res = MacBridgeClient.installAndStartDaemon(token: macBridgeToken)
+                                                macBridgeStatus = res.message
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .controlSize(.small)
+                                            
+                                            Button("Остановить фон") {
+                                                let res = MacBridgeClient.stopDaemon()
+                                                macBridgeStatus = res.message
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            
+                                            Button {
+                                                isTestingMacBridge = true
+                                                macBridgeStatus = "Проверяю связку..."
+                                                let t = macBridgeToken
+                                                Task {
+                                                    let res = await MacBridgeClient.checkHealth(
+                                                        bridgeURL: "http://127.0.0.1:\(MacBridgeClient.defaultPort)",
+                                                        token: t
+                                                    )
+                                                    await MainActor.run {
+                                                        isTestingMacBridge = false
+                                                        macBridgeStatus = res.message
+                                                    }
+                                                }
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    if isTestingMacBridge {
+                                                        ProgressView().controlSize(.mini)
+                                                    }
+                                                    Text(isTestingMacBridge ? "Проверка..." : "Проверить связку")
+                                                }
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            .disabled(isTestingMacBridge)
+                                        }
+                                        if !macBridgeStatus.isEmpty {
+                                            Text(macBridgeStatus)
+                                                .font(.caption)
+                                                .foregroundColor(macBridgeStatus.hasPrefix("✅") ? .green : .orange)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                }
+                                .padding(.leading, 20)
+                            } else if settings.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 Text("⚠️ Для работы ИИ-перефразирования укажите Gemini API Key во вкладке «Голоса и Gemini».")
                                     .font(.caption)
                                     .foregroundColor(.orange)
                                     .padding(.leading, 20)
                             }
+                        }
+                        
+                        Divider().padding(.vertical, 4)
+                        
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Словарь произношений и ударений (офлайн, 0 мс)")
+                                .font(.caption.bold())
+                            Text("Офлайн «ё»-фикатор и IPA для частых слов работают автоматически. Свои замены (по 1 на строку): «слово = как читать» или «слово = /ipa/».")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                            TextEditor(text: $settings.customPronunciationDict)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(height: 68)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
                         }
                         
                         Divider()
@@ -1196,7 +1427,16 @@ public struct CaptureZoneSettingsView: View {
                 }
                 
                 // Section 5: Window, Menu Bar Tray & Floating HUD
-                GroupBox(label: Label("Окно, трей и плавающая панель", systemImage: "macwindow.on.rectangle")) {
+                GroupBox(label: HStack(spacing: 6) {
+                    Label("Окно, трей и плавающая панель", systemImage: "macwindow.on.rectangle")
+                    InfoHintButton(
+                        title: "Трей и плавающая панель",
+                        text: """
+• Иконка в трее позволяет переключать модели и скорость без открытия главного окна.
+• Плавающая панель остаётся поверх игры — удобно подкручивать громкость, скорость, temp и переключать движок на ходу.
+"""
+                    )
+                }) {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle(isOn: $settings.showMenuBarIcon) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -1247,6 +1487,36 @@ public struct CaptureZoneSettingsView: View {
                 .padding(.top, 4)
             }
             .padding()
+        }
+    }
+}
+
+private struct InfoHintButton: View {
+    let title: String
+    let text: String
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Справка: \(title)")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.headline)
+                Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .font(.caption)
+                    .foregroundColor(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(width: 320, alignment: .leading)
         }
     }
 }

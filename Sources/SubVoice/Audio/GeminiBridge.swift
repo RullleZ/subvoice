@@ -47,9 +47,8 @@ internal final class ChunkEmitTracker: @unchecked Sendable {
 public actor GeminiBridge {
     public static let shared = GeminiBridge()
     
-    /// Ordered fallback chain across Google's active TTS/Live audio models.
-    /// All share the same 30 prebuilt studio voices (Kore, Aoede, Leda, Puck, Charon, Fenrir, etc.).
-    /// `gemini-4-live` (Paid) is selectable manually, excluded from auto-fallback to avoid billing errors on free keys.
+    /// Ordered fallback chain across Google's active free-tier-compatible TTS/Live audio models.
+    /// All share the same 30 prebuilt studio voices (Kore, Aoede, Leda, Puck, Charon, Fenrir, Orus, Algenib, etc.).
     public static let defaultTTSFallbackChain: [String] = [
         "gemini-3.8-flash-lite-tts",
         "gemini-3.8-flash-tts",
@@ -156,8 +155,8 @@ public actor GeminiBridge {
             throw GeminiError.missingApiKey
         }
         
-        let effectiveModel = (model == "gemini-2.0-flash" || model.isEmpty) ? "gemini-3.8-live" : model
-        let candidates = bypassCache ? [effectiveModel] : candidateModels(startingWith: effectiveModel)
+        let effectiveModel = (model == "gemini-2.0-flash" || model.isEmpty) ? "gemini-3.8-flash-lite-tts" : model
+        let candidates = bypassCache ? [effectiveModel] : Array(candidateModels(startingWith: effectiveModel).prefix(2))
         
         if candidates.isEmpty {
             throw GeminiError.rateLimitExceeded
@@ -237,8 +236,10 @@ public actor GeminiBridge {
             throw GeminiError.missingApiKey
         }
         
-        let effectiveModel = (model == "gemini-2.0-flash" || model.isEmpty) ? "gemini-3.8-live" : model
-        let candidates = candidateModels(startingWith: effectiveModel)
+        let effectiveModel = (model == "gemini-2.0-flash" || model.isEmpty) ? "gemini-3.8-flash-lite-tts" : model
+        // Limit to at most 2 Google models per subtitle line so latency stays snappy (~4-6s max)
+        // instead of stalling through 8 models sequentially; cooled-down models are skipped automatically.
+        let candidates = Array(candidateModels(startingWith: effectiveModel).prefix(2))
         
         if candidates.isEmpty {
             throw GeminiError.rateLimitExceeded
@@ -430,7 +431,7 @@ public actor GeminiBridge {
         request.httpMethod = "POST"
         request.assumesHTTP3Capable = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 12.0
+        request.timeoutInterval = 4.5
         
         let promptText = model.contains("tts")
             ? text
@@ -509,10 +510,11 @@ public actor GeminiBridge {
         
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.assumesHTTP3Capable = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.timeoutInterval = 12.0
+        request.timeoutInterval = 4.5
         
         let payload: [String: Any] = [
             "model": model,
@@ -600,7 +602,7 @@ public actor GeminiBridge {
         request.httpMethod = "POST"
         request.assumesHTTP3Capable = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 12.0
+        request.timeoutInterval = 4.5
         
         let promptText = effectiveModel.contains("tts")
             ? text
@@ -667,7 +669,7 @@ public actor GeminiBridge {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.timeoutInterval = 12.0
+        request.timeoutInterval = 4.5
         
         let interactionModel = model.contains("tts") ? model : "gemini-3.8-flash-tts"
         

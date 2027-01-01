@@ -343,6 +343,36 @@ public final class AppState: ObservableObject, CaptureManagerDelegate, TTSEngine
             }
             .store(in: &cancellables)
             
+        settings.$aiRephraseProvider
+            .sink { [weak self] provider in
+                self?.ttsEngine.aiRephraseProvider = provider
+            }
+            .store(in: &cancellables)
+            
+        settings.$aiRephraseBaseURL
+            .sink { [weak self] url in
+                self?.ttsEngine.aiRephraseBaseURL = url
+            }
+            .store(in: &cancellables)
+            
+        settings.$aiRephraseCustomApiKey
+            .sink { [weak self] key in
+                self?.ttsEngine.aiRephraseCustomApiKey = key
+            }
+            .store(in: &cancellables)
+            
+        settings.$aiRephraseCustomModel
+            .sink { [weak self] model in
+                self?.ttsEngine.aiRephraseCustomModel = model
+            }
+            .store(in: &cancellables)
+            
+        settings.$aiRephraseTimeoutSeconds
+            .sink { [weak self] timeout in
+                self?.ttsEngine.aiRephraseTimeoutSeconds = timeout
+            }
+            .store(in: &cancellables)
+            
         settings.$allowCloudFallbackToLocal
             .sink { [weak self] enabled in
                 self?.ttsEngine.allowCloudFallbackToLocal = enabled

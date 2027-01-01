@@ -8,7 +8,7 @@ private final class LiveWSDelegate: NSObject, URLSessionWebSocketDelegate, @unch
     private(set) var closeReason: String?
     private(set) var closeCode: Int = 0
     
-    func waitForOpen() async throws {
+    func waitForOpen(timeoutSeconds: TimeInterval = 4.5) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             lock.lock()
             if isOpened {
@@ -24,6 +24,10 @@ private final class LiveWSDelegate: NSObject, URLSessionWebSocketDelegate, @unch
             }
             self.openContinuation = cont
             lock.unlock()
+
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds) { [weak self] in
+                self?.failOpenIfPending(with: GeminiError.serverError("Таймаут подключения WebSocket"))
+            }
         }
     }
     
@@ -162,8 +166,9 @@ public actor GeminiLiveSession {
         }
         
         let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
-        config.timeoutIntervalForRequest = 10.0
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 4.5
+        config.timeoutIntervalForResource = 12.0
         let del = LiveWSDelegate()
         let session = URLSession(configuration: config, delegate: del, delegateQueue: nil)
         let ws = session.webSocketTask(with: url)

@@ -225,6 +225,52 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             syncTTSSettings()
         }
     }
+    @Published public var aiRephraseProvider: AIRephraseProvider = .gemini {
+        didSet {
+            UserDefaults.standard.set(aiRephraseProvider.rawValue, forKey: "ios_aiRephraseProvider")
+            syncTTSSettings()
+        }
+    }
+    @Published public var aiRephraseBaseURL: String = "http://192.168.1.10:1234/v1" {
+        didSet {
+            UserDefaults.standard.set(aiRephraseBaseURL, forKey: "ios_aiRephraseBaseURL")
+            syncTTSSettings()
+        }
+    }
+    @Published public var aiRephraseCustomApiKey: String = "" {
+        didSet {
+            UserDefaults.standard.set(aiRephraseCustomApiKey, forKey: "ios_aiRephraseCustomApiKey")
+            syncTTSSettings()
+        }
+    }
+    @Published public var aiRephraseCustomModel: String = "google/gemma-4-e4b" {
+        didSet {
+            UserDefaults.standard.set(aiRephraseCustomModel, forKey: "ios_aiRephraseCustomModel")
+            syncTTSSettings()
+        }
+    }
+    @Published public var aiRephraseTimeoutSeconds: Double = 1.0 {
+        didSet {
+            UserDefaults.standard.set(aiRephraseTimeoutSeconds, forKey: "ios_aiRephraseTimeoutSeconds")
+            syncTTSSettings()
+        }
+    }
+    @Published public var customLLMTestStatus: String = ""
+    @Published public var isTestingCustomLLM: Bool = false
+    @Published public var macBridgeURL: String = "" {
+        didSet { UserDefaults.standard.set(macBridgeURL, forKey: "ios_macBridgeURL") }
+    }
+    @Published public var macBridgeToken: String = "" {
+        didSet { UserDefaults.standard.set(macBridgeToken, forKey: "ios_macBridgeToken") }
+    }
+    @Published public var macBridgeStatus: String = ""
+    @Published public var isBusyMacBridge: Bool = false
+    @Published public var customPronunciationDict: String = "" {
+        didSet {
+            UserDefaults.standard.set(customPronunciationDict, forKey: "ios_customPronunciationDict")
+            RussianPronunciationFixer.setCustomDictionary(customPronunciationDict)
+        }
+    }
     @Published public var cyrillicOnly: Bool = true {
         didSet {
             UserDefaults.standard.set(cyrillicOnly, forKey: "ios_cyrillicOnly")
@@ -320,6 +366,24 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
            let strength = AIRephraseStrength(rawValue: rawStrength) {
             self.aiRephraseStrength = strength
         }
+        if let rawProv = UserDefaults.standard.string(forKey: "ios_aiRephraseProvider"),
+           let prov = AIRephraseProvider(rawValue: rawProv) {
+            self.aiRephraseProvider = prov
+        }
+        if let savedURL = UserDefaults.standard.string(forKey: "ios_aiRephraseBaseURL") {
+            self.aiRephraseBaseURL = savedURL
+        }
+        self.aiRephraseCustomApiKey = UserDefaults.standard.string(forKey: "ios_aiRephraseCustomApiKey") ?? ""
+        if let savedModel = UserDefaults.standard.string(forKey: "ios_aiRephraseCustomModel") {
+            self.aiRephraseCustomModel = savedModel
+        }
+        let savedTimeout = UserDefaults.standard.double(forKey: "ios_aiRephraseTimeoutSeconds")
+        self.aiRephraseTimeoutSeconds = savedTimeout > 0 ? savedTimeout : 1.0
+        self.macBridgeURL = UserDefaults.standard.string(forKey: "ios_macBridgeURL") ?? ""
+        self.macBridgeToken = UserDefaults.standard.string(forKey: "ios_macBridgeToken") ?? ""
+        let savedDict = UserDefaults.standard.string(forKey: "ios_customPronunciationDict") ?? ""
+        self.customPronunciationDict = savedDict
+        RussianPronunciationFixer.setCustomDictionary(savedDict)
         if UserDefaults.standard.object(forKey: "ios_keepAliveEnabled") != nil {
             self.keepAliveEnabled = UserDefaults.standard.bool(forKey: "ios_keepAliveEnabled")
         }
@@ -644,6 +708,11 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
         ttsEngine.profanityFilterLevel = profanityFilterLevel
         ttsEngine.aiRephraseEnabled = aiRephraseEnabled
         ttsEngine.aiRephraseStrength = aiRephraseStrength
+        ttsEngine.aiRephraseProvider = aiRephraseProvider
+        ttsEngine.aiRephraseBaseURL = aiRephraseBaseURL
+        ttsEngine.aiRephraseCustomApiKey = aiRephraseCustomApiKey
+        ttsEngine.aiRephraseCustomModel = aiRephraseCustomModel
+        ttsEngine.aiRephraseTimeoutSeconds = aiRephraseTimeoutSeconds
         ttsEngine.edgeRatePercent = edgeRatePercent
         ttsEngine.edgePitchHz = edgePitchHz
         ttsEngine.maleSpeed = speechRate
@@ -791,6 +860,70 @@ public final class IOSVoiceCoordinator: ObservableObject, TTSEngineDelegate {
             try? await Task.sleep(nanoseconds: 900_000_000)
             guard !Task.isCancelled else { return }
             self?.stopJustPressed = false
+        }
+    }
+
+    public func resolvedMacBridgeURL() -> String {
+        let trimmed = macBridgeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return MacBridgeClient.deriveBridgeURL(from: aiRephraseBaseURL)
+    }
+
+    public func checkMacBridge() {
+        guard !isBusyMacBridge else { return }
+        isBusyMacBridge = true
+        macBridgeStatus = "Проверяю связку с Mac..."
+        let url = resolvedMacBridgeURL()
+        let token = macBridgeToken
+        Task {
+            let res = await MacBridgeClient.checkHealth(bridgeURL: url, token: token)
+            await MainActor.run {
+                self.isBusyMacBridge = false
+                self.macBridgeStatus = res.message
+            }
+        }
+    }
+
+    public func controlMacLLM(action: String) {
+        guard !isBusyMacBridge else { return }
+        isBusyMacBridge = true
+        macBridgeStatus = (action == "stop") ? "Останавливаю сервер на Mac..." : "Запускаю сервер на Mac..."
+        let url = resolvedMacBridgeURL()
+        let token = macBridgeToken
+        let model = aiRephraseCustomModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let engine = aiRephraseBaseURL.contains("11434") ? "ollama" : "auto"
+        Task {
+            let res = await MacBridgeClient.controlLLM(
+                bridgeURL: url,
+                action: action,
+                engine: engine,
+                model: model,
+                token: token
+            )
+            await MainActor.run {
+                self.isBusyMacBridge = false
+                self.macBridgeStatus = res.message
+            }
+        }
+    }
+
+    public func testCustomLLMConnection() {
+        guard !isTestingCustomLLM else { return }
+        isTestingCustomLLM = true
+        customLLMTestStatus = "Проверяю подключение к LLM..."
+        let baseURL = aiRephraseBaseURL
+        let apiKey = aiRephraseCustomApiKey
+        let model = aiRephraseCustomModel
+        Task {
+            let result = await SpeechCleaner.testOpenAICompatibleConnection(
+                baseURL: baseURL,
+                apiKey: apiKey,
+                model: model
+            )
+            await MainActor.run {
+                self.isTestingCustomLLM = false
+                self.customLLMTestStatus = result.message
+            }
         }
     }
 

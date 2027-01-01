@@ -59,6 +59,11 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
     public var aiRephraseEnabled: Bool = false
     public var aiRephraseStrength: AIRephraseStrength = .light
     public var aiRephraseModel: String = "gemini-3.5-flash-lite"
+    public var aiRephraseProvider: AIRephraseProvider = .gemini
+    public var aiRephraseBaseURL: String = "http://127.0.0.1:1234/v1"
+    public var aiRephraseCustomApiKey: String = ""
+    public var aiRephraseCustomModel: String = "google/gemma-4-e4b"
+    public var aiRephraseTimeoutSeconds: Double = 1.0
     
     // Silero Speakers
     public var sileroFemaleSpeaker: String = "kseniya"
@@ -101,7 +106,7 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
     private var sequentialTailTask: Task<Void, Never>? = nil
     private var activeQueueCount: Int = 0
     private var stopGeneration: Int = 0
-    private var recentEnqueuedTexts: [String] = []
+    private var recentEnqueuedTexts: [(text: String, timestamp: Date)] = []
     private let postRephraseDeduplicator = Deduplicator(historyRetentionSeconds: 14.0)
     private let queueLock = NSLock()
     
@@ -382,11 +387,13 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         let useSequential = forceSequential || (multiSpeakerMode == .sequential)
         
         queueLock.lock()
-        if recentEnqueuedTexts.contains(textToSpeak) {
+        let now = Date()
+        recentEnqueuedTexts.removeAll { now.timeIntervalSince($0.timestamp) > 3.0 }
+        if recentEnqueuedTexts.contains(where: { $0.text == textToSpeak }) {
             queueLock.unlock()
             return
         }
-        recentEnqueuedTexts.append(textToSpeak)
+        recentEnqueuedTexts.append((text: textToSpeak, timestamp: now))
         if recentEnqueuedTexts.count > 12 {
             recentEnqueuedTexts.removeFirst(recentEnqueuedTexts.count - 12)
         }
@@ -395,8 +402,8 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         let prevTask: Task<Void, Never>? = useSequential ? sequentialTailTask : channelTailTasks[channel]
         activeQueueCount += 1
         let currentCount = activeQueueCount
-        // Adaptive catch-up: if rapid game dialogue builds a queue >= 2, gently nudge speed +10% so audio never drifts behind!
-        let effectiveSpeed: Float = currentCount >= 2 ? min(1.65, baseSpeed * 1.10) : baseSpeed
+        // Keep speech speed strictly constant as chosen by user (no surprise +10% speed jumps!)
+        let effectiveSpeed: Float = baseSpeed
         
         let playbackTask = Task { [weak self] in
             guard let self = self else { return }
@@ -669,25 +676,40 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
         checkPostRephraseDedup: Bool = true,
         ocrIsClean: Bool = false
     ) async {
-        // Ultra-low-latency bypass: in `.light` mode, skip external network AI rephrase (1.8-3.5s)
+        // Ultra-low-latency bypass: in `.light` mode, skip external network AI rephrase
         // when SubtitleStabilizer already verified 100% clean Russian dictionary words —
         // EXCEPT when the line contains a Russian homograph (same spelling, different stress)
         // so standard iOS/macOS TTS voices don't mispronounce it.
         let hasHomograph = SpeechCleaner.containsRussianHomograph(rawText)
-        let needsCloudRephrase = aiRephraseEnabled && !geminiApiKey.isEmpty && (!(aiRephraseStrength == .light && ocrIsClean) || hasHomograph)
-        let text: String
+        let hasProviderReady: Bool = {
+            switch aiRephraseProvider {
+            case .gemini:
+                return !geminiApiKey.isEmpty
+            case .openaiCompatible:
+                return !aiRephraseBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }()
+        let needsCloudRephrase = aiRephraseEnabled && hasProviderReady && (!(aiRephraseStrength == .light && ocrIsClean) || hasHomograph)
+        let rephrasedText: String
         if needsCloudRephrase {
-            text = await SpeechCleaner.aiRephrase(
+            rephrasedText = await SpeechCleaner.aiRephrase(
                 rawText,
                 apiKey: geminiApiKey,
                 model: aiRephraseModel,
                 strength: aiRephraseStrength,
                 softenProfanity: softenProfanity,
-                profanityLevel: profanityFilterLevel
+                profanityLevel: profanityFilterLevel,
+                provider: aiRephraseProvider,
+                customBaseURL: aiRephraseBaseURL,
+                customApiKey: aiRephraseCustomApiKey,
+                customModel: aiRephraseCustomModel,
+                timeoutSeconds: aiRephraseTimeoutSeconds
             )
         } else {
-            text = rawText
+            rephrasedText = rawText
         }
+        // Always apply 0ms offline ё-restoration and user pronunciation dictionary
+        let text = RussianPronunciationFixer.applyTextFixes(rephrasedText)
         guard isNotStopped(stopGen) else { return }
         
         if checkPostRephraseDedup {
@@ -817,6 +839,11 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
                 }
                 
             case .failure(let error):
+                // CRITICAL: if streaming already started before error, immediately release the audio channel
+                // so SpatialAudioPlayer NEVER deadlocks subsequent phrases on waitUntilChannelFree!
+                if streamState.hasStarted() {
+                    SpatialAudioPlayer.shared.stopChannel(channel)
+                }
                 print("⚠️ [TTSEngine] Gemini error: \(error.localizedDescription)")
                 let errText = error.localizedDescription
                 await MainActor.run {
@@ -930,15 +957,28 @@ public final class TTSEngine: NSObject, AVSpeechSynthesizerDelegate, @unchecked 
                     self.systemSpeechContinuations.append(cont)
                 }
                 
-                let utterance = AVSpeechUtterance(string: text)
+                let utterance = RussianPronunciationFixer.makeAppleUtterance(for: text)
                 utterance.voice = voice
                 utterance.pitchMultiplier = pitch
-                utterance.rate = speed * 0.50
+                utterance.rate = Self.calibratedAppleSpeechRate(for: speed)
                 utterance.volume = volume
                 self.synthesizer.speak(utterance)
                 self.delegate?.ttsEngineDidStartSpeaking(text: text, role: role)
             }
         }
+    }
+
+    /// Maps linear speed multiplier (0.7x ... 1.5x) onto AVSpeechUtterance's non-linear rate scale
+    /// so standard iOS/macOS voices match the exact perceived speed of Edge/Gemini without sudden jumps.
+    private static func calibratedAppleSpeechRate(for speed: Float) -> Float {
+        let base = AVSpeechUtteranceDefaultSpeechRate // 0.50
+        let raw: Float
+        if speed >= 1.0 {
+            raw = base + (speed - 1.0) * 0.24
+        } else {
+            raw = base + (speed - 1.0) * 0.35
+        }
+        return max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, raw))
     }
     
     private func playWAVAndWait(

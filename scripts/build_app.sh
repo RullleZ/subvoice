@@ -36,6 +36,7 @@ chmod +x "${MACOS_DIR}/${APP_NAME}"
 # Copy lightweight app resources only (models live in Application Support)
 cp "${PROJECT_DIR}/Sources/SubVoice/Resources/AppIcon.icns" "${RESOURCES_DIR}/"
 cp "${PROJECT_DIR}/Sources/SubVoice/Resources/silero_server.py" "${RESOURCES_DIR}/"
+cp "${PROJECT_DIR}/Sources/SubVoice/Resources/mac_bridge_server.py" "${RESOURCES_DIR}/"
 
 echo "📝 [3/4] Generating Info.plist..."
 cat << 'EOF' > "${CONTENTS_DIR}/Info.plist"

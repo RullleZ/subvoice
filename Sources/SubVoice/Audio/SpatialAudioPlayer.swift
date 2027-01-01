@@ -119,10 +119,24 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
         return ChannelNodes(player: player, timePitch: timePitch)
     }
     
-    private func ensureEngineRunning() {
+    private func ensureEngineRunning() -> Bool {
+#if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+#endif
         if !engine.isRunning {
-            try? engine.start()
+            engine.prepare()
+            do {
+                try engine.start()
+                isEngineRunning = true
+            } catch {
+                print("⚠️ [SpatialAudioPlayer] Could not start AVAudioEngine: \(error.localizedDescription)")
+                isEngineRunning = false
+                return false
+            }
         }
+        return engine.isRunning
     }
     
     public func setMasterVolume(_ volume: Float) {
@@ -139,7 +153,10 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
         volume: Float,
         onFinish: (@Sendable () -> Void)? = nil
     ) {
-        ensureEngineRunning()
+        guard ensureEngineRunning() else {
+            onFinish?()
+            return
+        }
         
         lock.lock()
         let item = ChannelQueueItem(fileURL: fileURL, wavData: nil, pan: pan, speed: speed, volume: volume, onFinish: onFinish)
@@ -165,7 +182,10 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
         volume: Float,
         onFinish: (@Sendable () -> Void)? = nil
     ) {
-        ensureEngineRunning()
+        guard ensureEngineRunning() else {
+            onFinish?()
+            return
+        }
         
         lock.lock()
         let item = ChannelQueueItem(fileURL: nil, wavData: wavData, pan: pan, speed: speed, volume: volume, onFinish: onFinish)
@@ -206,8 +226,9 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
             return
         }
         
-        guard let url = item.fileURL, let audioFile = try? AVAudioFile(forReading: url) else {
-            print("⚠️ [SpatialAudioPlayer] Could not read audio file: \(item.fileURL?.path ?? "nil")")
+        guard let url = item.fileURL,
+              let buffer = decodeFileToOutputBuffer(url, outputFormat: target.player.outputFormat(forBus: 0)) else {
+            print("⚠️ [SpatialAudioPlayer] Could not decode audio file: \(item.fileURL?.path ?? "nil")")
             item.onFinish?()
             advanceQueue(for: channel)
             return
@@ -219,12 +240,39 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
         target.timePitch.rate = max(0.5, min(2.0, item.speed))
         lock.unlock()
         
-        target.player.scheduleFile(audioFile, at: nil) { [weak self] in
+        target.player.scheduleBuffer(buffer) { [weak self] in
             item.onFinish?()
             self?.advanceQueue(for: channel)
         }
         
         target.player.play()
+    }
+    
+    /// Decodes any audio file (.mp3, .wav, .m4a, mono or stereo) into a PCM buffer matching the player bus format.
+    /// Fixes iOS AVAudioPlayerNode.scheduleFile failures/deadlocks with mono 24kHz Edge TTS MP3 files!
+    private func decodeFileToOutputBuffer(_ url: URL, outputFormat: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard let audioFile = try? AVAudioFile(forReading: url) else { return nil }
+        let srcFormat = audioFile.processingFormat
+        let frameCount = AVAudioFrameCount(audioFile.length)
+        guard frameCount > 0,
+              let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else {
+            return nil
+        }
+        do {
+            try audioFile.read(into: srcBuffer)
+        } catch {
+            print("⚠️ [SpatialAudioPlayer] Error reading audio file \(url.lastPathComponent): \(error.localizedDescription)")
+            return nil
+        }
+        guard srcBuffer.frameLength > 0 else { return nil }
+        
+        if srcFormat.sampleRate == outputFormat.sampleRate &&
+           srcFormat.channelCount == outputFormat.channelCount &&
+           srcFormat.commonFormat == outputFormat.commonFormat &&
+           srcFormat.isInterleaved == outputFormat.isInterleaved {
+            return srcBuffer
+        }
+        return convertBuffer(srcBuffer, from: srcFormat, to: outputFormat)
     }
     
     /// Decodes a standard PCM16 WAV Data payload directly in RAM into an AVAudioPCMBuffer matching the player bus format.
@@ -419,7 +467,7 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
     // MARK: - Real-time PCM Streaming
     
     public func beginPCMStream(channel: AudioChannel, pan: Float, speed: Float, volume: Float) {
-        ensureEngineRunning()
+        let running = ensureEngineRunning()
         let target = nodes(for: channel)
         
         lock.lock()
@@ -427,14 +475,16 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
         streamPendingBuffers[channel] = 0
         streamEnded[channel] = false
         streamFinishHandlers[channel] = nil
-        isPlayingChannel[channel] = true
+        isPlayingChannel[channel] = running
         
         target.player.pan = max(-1.0, min(1.0, pan))
         target.player.volume = max(0.0, min(1.0, volume))
         target.timePitch.rate = max(0.5, min(2.0, speed))
         lock.unlock()
         
-        target.player.play()
+        if running {
+            target.player.play()
+        }
     }
     
     public func appendPCMStreamData(_ rawData: Data, to channel: AudioChannel) {
@@ -466,6 +516,7 @@ public final class SpatialAudioPlayer: @unchecked Sendable {
             }
         }
         
+        guard engine.isRunning else { return }
         let target = nodes(for: channel)
         let outFormat = target.player.outputFormat(forBus: 0)
         

@@ -14,7 +14,7 @@ public final class Deduplicator: @unchecked Sendable {
     
     private var history: [SpokenEntry] = []
     private let historyRetentionSeconds: TimeInterval
-    private let burstWindowSeconds: TimeInterval = 5.5
+    private let burstWindowSeconds: TimeInterval = 3.5
     private let lock = NSLock()
     
     public init(historyRetentionSeconds: TimeInterval = 25.0) {
@@ -77,7 +77,7 @@ public final class Deduplicator: @unchecked Sendable {
     /// Returns true if this exact phrase, substring/superset, or OCR variation was already spoken recently.
     public func isDuplicate(_ rawText: String) -> Bool {
         let cleaned = Self.normalizeStatic(rawText)
-        if cleaned.count < 3 { return true }
+        if cleaned.count < 2 { return true }
         let skel = Self.ocrSkeletonStatic(cleaned)
         let words = Self.extractWordsStatic(rawText)
         let skelWords = Self.extractSkeletonWordsStatic(rawText)
@@ -98,8 +98,9 @@ public final class Deduplicator: @unchecked Sendable {
             }
             
             // 2. Substring / Superset match (partial capture followed by full capture, or vice versa)
+            // Require longer overlap so a short new reply ("Да, иду") isn't swallowed by an earlier sentence.
             let minSkelLen = min(skel.count, entry.skeletonText.count)
-            let minSubLen = isBurst ? 5 : 8
+            let minSubLen = isBurst ? 9 : 14
             if minSkelLen >= minSubLen {
                 if entry.skeletonText.contains(skel) || skel.contains(entry.skeletonText) {
                     return true
@@ -107,9 +108,9 @@ public final class Deduplicator: @unchecked Sendable {
             }
             
             // 3. Fuzzy word-overlap containment on OCR skeleton words
-            if skelWords.count >= 2 && entry.skeletonWords.count >= 2 {
+            if skelWords.count >= 3 && entry.skeletonWords.count >= 3 {
                 let ratio = Self.fuzzyWordContainment(skelWords, entry.skeletonWords)
-                let threshold = isBurst ? 0.58 : 0.72
+                let threshold = isBurst ? 0.78 : 0.84
                 if ratio >= threshold {
                     return true
                 }
@@ -118,17 +119,17 @@ public final class Deduplicator: @unchecked Sendable {
                 let setB = Set(entry.words)
                 let common = setA.intersection(setB).count
                 let minWords = min(setA.count, setB.count)
-                if Double(common) / Double(minWords) >= (isBurst ? 0.60 : 0.72) {
+                if Double(common) / Double(minWords) >= (isBurst ? 0.80 : 0.85) {
                     return true
                 }
             }
             
             // 4. Fuzzy character Levenshtein match on OCR skeleton
-            if skel.count >= 6 && entry.skeletonText.count >= 6 {
+            if skel.count >= 8 && entry.skeletonText.count >= 8 {
                 let dist = Self.levenshteinStatic(skel, entry.skeletonText)
                 let maxLen = max(skel.count, entry.skeletonText.count)
                 let similarity = 1.0 - (Double(dist) / Double(maxLen))
-                let threshold = isBurst ? 0.56 : 0.76
+                let threshold = isBurst ? 0.78 : 0.84
                 if similarity >= threshold {
                     return true
                 }
@@ -141,7 +142,7 @@ public final class Deduplicator: @unchecked Sendable {
     /// Registers that a phrase was just spoken
     public func markAsSpoken(_ rawText: String) {
         let cleaned = Self.normalizeStatic(rawText)
-        guard cleaned.count >= 3 else { return }
+        guard cleaned.count >= 2 else { return }
         let skel = Self.ocrSkeletonStatic(cleaned)
         let words = Self.extractWordsStatic(rawText)
         let skelWords = Self.extractSkeletonWordsStatic(rawText)

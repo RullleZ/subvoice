@@ -603,11 +603,79 @@ public struct SpeechCleaner: Sendable {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.waitsForConnectivity = false
         cfg.httpMaximumConnectionsPerHost = 4
-        cfg.timeoutIntervalForRequest = 1.2
-        cfg.timeoutIntervalForResource = 1.5
+        cfg.timeoutIntervalForRequest = 3.0
+        cfg.timeoutIntervalForResource = 6.0
         cfg.urlCache = nil
         return URLSession(configuration: cfg)
     }()
+
+    /// Tests connectivity to any OpenAI-compatible `/chat/completions` endpoint (LM Studio, Ollama, Groq, OpenRouter, etc.).
+    public static func testOpenAICompatibleConnection(
+        baseURL: String,
+        apiKey: String,
+        model: String
+    ) async -> (ok: Bool, message: String) {
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBase.isEmpty else {
+            return (false, "❌ Укажи Base URL (например http://127.0.0.1:1234/v1)")
+        }
+        let normalizedBase = trimmedBase.hasSuffix("/") ? String(trimmedBase.dropLast()) : trimmedBase
+        let endpointStr = normalizedBase.hasSuffix("/chat/completions") ? normalizedBase : "\(normalizedBase)/chat/completions"
+        guard let url = URL(string: endpointStr) else {
+            return (false, "❌ Некорректный URL: \(endpointStr)")
+        }
+
+        let safeModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "local-model" : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 5.0
+        req.assumesHTTP3Capable = false
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            req.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        let body: [String: Any] = [
+            "model": safeModel,
+            "messages": [
+                ["role": "user", "content": "Ответь одним словом: ОК"]
+            ],
+            "temperature": 0.0,
+            "max_tokens": 16
+        ]
+        guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
+            return (false, "❌ Не удалось сформировать JSON-запрос")
+        }
+        req.httpBody = httpBody
+
+        let started = Date()
+        do {
+            let (data, response) = try await aiRephraseSession.data(for: req)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let choices = json["choices"] as? [[String: Any]],
+               let message = choices.first?["message"] as? [String: Any],
+               let rawText = message["content"] as? String {
+                let clean = rawText
+                    .replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let preview = clean.isEmpty ? "OK" : String(clean.prefix(32))
+                return (true, "✅ Подключено за \(ms) мс (\(safeModel)): «\(preview)»")
+            }
+            if status == 401 || status == 403 {
+                return (false, "❌ HTTP \(status): неверный API Key или доступ запрещён")
+            }
+            if status == 404 {
+                return (false, "❌ HTTP 404: проверь Base URL или имя модели «\(safeModel)»")
+            }
+            return (false, "❌ HTTP \(status) (\(ms) мс)")
+        } catch {
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            return (false, "❌ Нет связи (\(ms) мс): \(error.localizedDescription)")
+        }
+    }
     
     private final class RephraseCache: @unchecked Sendable {
         static let shared = RephraseCache()
@@ -635,25 +703,38 @@ public struct SpeechCleaner: Sendable {
         }
     }
     
-    public static func aiRephrase(_ text: String, apiKey: String, model: String = "gemini-3.5-flash-lite", strength: AIRephraseStrength, softenProfanity: Bool, profanityLevel: ProfanityFilterLevel = .standard) async -> String {
+    public static func aiRephrase(
+        _ text: String,
+        apiKey: String,
+        model: String = "gemini-3.5-flash-lite",
+        strength: AIRephraseStrength,
+        softenProfanity: Bool,
+        profanityLevel: ProfanityFilterLevel = .standard,
+        provider: AIRephraseProvider = .gemini,
+        customBaseURL: String = "http://127.0.0.1:1234/v1",
+        customApiKey: String = "",
+        customModel: String = "",
+        timeoutSeconds: Double = 1.0
+    ) async -> String {
         let fallback = softenProfanity ? self.softenProfanity(text, level: profanityLevel) : text
-        guard !apiKey.isEmpty, !text.isEmpty else { return fallback }
-        let safeModel = model.isEmpty ? "gemini-3.5-flash-lite" : model
+        guard !text.isEmpty else { return fallback }
+        if provider == .gemini && apiKey.isEmpty {
+            return fallback
+        }
+
+        let safeModel: String
+        if provider == .openaiCompatible {
+            let trimmed = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            safeModel = trimmed.isEmpty ? "local-model" : trimmed
+        } else {
+            safeModel = model.isEmpty ? "gemini-3.5-flash-lite" : model
+        }
         let detectedHomographs = detectRussianHomographs(in: text)
         let homographKey = detectedHomographs.joined(separator: ",")
-        let cacheKey = "\(safeModel)|\(strength.rawValue)|\(softenProfanity)|\(profanityLevel.rawValue)|\(homographKey)|\(text)"
+        let cacheKey = "\(provider.rawValue)|\(customBaseURL)|\(safeModel)|\(strength.rawValue)|\(softenProfanity)|\(profanityLevel.rawValue)|\(homographKey)|\(text)"
         if let cached = RephraseCache.shared.get(cacheKey) {
             return cached
         }
-        
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(safeModel):generateContent?key=\(apiKey)") else {
-            return fallback
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 1.2
-        req.assumesHTTP3Capable = false // Avoid macOS QUIC/HTTP3 stale-connection 3.5s hangs
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
         let strengthInstruction: String
         switch strength {
@@ -683,6 +764,68 @@ public struct SpeechCleaner: Sendable {
             homographInstruction = " Если встретишь слова с разным ударением (омографы) или пропавшую букву «ё», восстанови «ё» или замени омограф на однозначный синоним без знака ударения."
         }
         let prompt = "\(strengthInstruction)\(profanityInstruction)\(homographInstruction) Верни ТОЛЬКО текст реплики:\n\(text)"
+        
+        if provider == .openaiCompatible {
+            let trimmedBase = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBase.isEmpty else { return fallback }
+            let normalizedBase = trimmedBase.hasSuffix("/") ? String(trimmedBase.dropLast()) : trimmedBase
+            let endpointStr = normalizedBase.hasSuffix("/chat/completions") ? normalizedBase : "\(normalizedBase)/chat/completions"
+            guard let url = URL(string: endpointStr) else { return fallback }
+            
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = max(0.4, min(3.0, timeoutSeconds))
+            req.assumesHTTP3Capable = false
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let trimmedKey = customApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedKey.isEmpty {
+                req.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+            }
+            let body: [String: Any] = [
+                "model": safeModel,
+                "messages": [
+                    ["role": "system", "content": "Ты редактор русских субтитров для озвучки игр. Возвращай ТОЛЬКО итоговую реплику без пояснений, кавычек и разметки."],
+                    ["role": "user", "content": prompt]
+                ],
+                "temperature": strength == .light ? 0.1 : (strength == .medium ? 0.5 : 0.75),
+                "max_tokens": 160
+            ]
+            guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else { return fallback }
+            req.httpBody = httpBody
+            
+            do {
+                let (data, response) = try await aiRephraseSession.data(for: req)
+                guard let httpResp = response as? HTTPURLResponse, httpResp.statusCode == 200,
+                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let choices = json["choices"] as? [[String: Any]],
+                      let message = choices.first?["message"] as? [String: Any],
+                      let rewritten = message["content"] as? String else {
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                    print("⚠️ [AIRephrase OpenAI-Compat] HTTP \(status) fallback used")
+                    return fallback
+                }
+                // Strip optional <think>...</think> blocks from reasoning local models (e.g. Qwen3)
+                var clean = rewritten.replacingOccurrences(of: "(?s)<think>.*?</think>", with: "", options: .regularExpression)
+                clean = clean.trimmingCharacters(in: .whitespacesAndNewlines)
+                if clean.isEmpty { return fallback }
+                let final = softenProfanity ? self.softenProfanity(clean, level: profanityLevel) : clean
+                RephraseCache.shared.set(final, forKey: cacheKey)
+                print("✨ [AIRephrase Local/OpenAI] (\(strength.rawValue)): '\(text)' -> '\(final)'")
+                return final
+            } catch {
+                print("⚠️ [AIRephrase OpenAI-Compat] Error: \(error.localizedDescription)")
+                return fallback
+            }
+        }
+        
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(safeModel):generateContent?key=\(apiKey)") else {
+            return fallback
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = max(0.4, min(3.0, timeoutSeconds))
+        req.assumesHTTP3Capable = false // Avoid macOS QUIC/HTTP3 stale-connection 3.5s hangs
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
         var genConfig: [String: Any] = [
             "temperature": strength == .light ? 0.1 : (strength == .medium ? 0.5 : 0.75),

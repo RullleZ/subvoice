@@ -79,6 +79,20 @@ public enum AIRephraseStrength: String, CaseIterable, Codable, Identifiable, Sen
     }
 }
 
+public enum AIRephraseProvider: String, CaseIterable, Codable, Identifiable, Sendable {
+    case gemini = "gemini"
+    case openaiCompatible = "openai_compatible"
+    
+    public var id: String { rawValue }
+    
+    public var displayName: String {
+        switch self {
+        case .gemini: return "Gemini API"
+        case .openaiCompatible: return "Локальная / Своя LLM (LM Studio, Ollama, OpenAI)"
+        }
+    }
+}
+
 public enum LocalFallbackModel: String, CaseIterable, Codable, Identifiable, Sendable {
     case silero = "silero"
     case piper = "piper"
@@ -197,6 +211,33 @@ public final class AppSettings: ObservableObject {
     
     @Published public var aiRephraseModel: String {
         didSet { defaults.set(aiRephraseModel, forKey: "aiRephraseModel") }
+    }
+    
+    @Published public var aiRephraseProvider: AIRephraseProvider {
+        didSet { defaults.set(aiRephraseProvider.rawValue, forKey: "aiRephraseProvider") }
+    }
+    
+    @Published public var aiRephraseBaseURL: String {
+        didSet { defaults.set(aiRephraseBaseURL, forKey: "aiRephraseBaseURL") }
+    }
+    
+    @Published public var aiRephraseCustomApiKey: String {
+        didSet { defaults.set(aiRephraseCustomApiKey, forKey: "aiRephraseCustomApiKey") }
+    }
+    
+    @Published public var aiRephraseCustomModel: String {
+        didSet { defaults.set(aiRephraseCustomModel, forKey: "aiRephraseCustomModel") }
+    }
+    
+    @Published public var aiRephraseTimeoutSeconds: Double {
+        didSet { defaults.set(aiRephraseTimeoutSeconds, forKey: "aiRephraseTimeoutSeconds") }
+    }
+    
+    @Published public var customPronunciationDict: String {
+        didSet {
+            defaults.set(customPronunciationDict, forKey: "customPronunciationDict")
+            RussianPronunciationFixer.setCustomDictionary(customPronunciationDict)
+        }
     }
     
     @Published public var allowCloudFallbackToLocal: Bool {
@@ -344,6 +385,20 @@ public final class AppSettings: ObservableObject {
             self.aiRephraseStrength = .light
         }
         self.aiRephraseModel = defaults.string(forKey: "aiRephraseModel") ?? "gemini-3.5-flash-lite"
+        if let rawProv = defaults.string(forKey: "aiRephraseProvider"),
+           let parsedProv = AIRephraseProvider(rawValue: rawProv) {
+            self.aiRephraseProvider = parsedProv
+        } else {
+            self.aiRephraseProvider = .gemini
+        }
+        self.aiRephraseBaseURL = defaults.string(forKey: "aiRephraseBaseURL") ?? "http://127.0.0.1:1234/v1"
+        self.aiRephraseCustomApiKey = defaults.string(forKey: "aiRephraseCustomApiKey") ?? ""
+        self.aiRephraseCustomModel = defaults.string(forKey: "aiRephraseCustomModel") ?? "google/gemma-4-e4b"
+        let savedTimeout = defaults.double(forKey: "aiRephraseTimeoutSeconds")
+        self.aiRephraseTimeoutSeconds = savedTimeout > 0 ? savedTimeout : 1.0
+        let savedDict = defaults.string(forKey: "customPronunciationDict") ?? ""
+        self.customPronunciationDict = savedDict
+        RussianPronunciationFixer.setCustomDictionary(savedDict)
         self.allowCloudFallbackToLocal = defaults.object(forKey: "allowCloudFallbackToLocal") as? Bool ?? false
         if let rawFallback = defaults.string(forKey: "cloudFallbackLocalModel"),
            let parsedFallback = LocalFallbackModel(rawValue: rawFallback) {
